@@ -13,6 +13,39 @@ enum BrowserPage: Hashable {
     case sandbox(String)
 }
 
+/// 一台设备在本次运行中的应用快照。空列表也是成功结果，只有 nil 需要首次读取。
+@MainActor @Observable
+final class ApplicationCatalog {
+    private(set) var items: [DeviceApp]?
+    private(set) var error: String?
+    private(set) var generation = 0
+    var icons: [String: NSImage] = [:]
+    private var request: Task<Void, Never>?
+    var loading: Bool { request != nil }
+
+    /// 查询属于设备而非页面。快速切换时复用进行中的请求，失败保留上一次成功的快照。
+    func load(force: Bool = false, read: @escaping @MainActor () async throws -> [DeviceApp]) async {
+        if let request { return await request.value }
+        guard force || items == nil else { return }
+        error = nil
+        let task = Task {
+            defer { request = nil }
+            do {
+                let result = try await read()
+                let versions = Dictionary(uniqueKeysWithValues: (items ?? []).map { ($0.id, $0.version) })
+                let unchanged = Set(result.filter { versions[$0.id] == $0.version }.map(\.id))
+                icons = icons.filter { unchanged.contains($0.key) }
+                items = result
+                generation += 1
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+        request = task
+        await task.value
+    }
+}
+
 /// 管理当前窗口设备状态，不持久化设备标识、应用清单或文件内容。
 @MainActor @Observable
 final class BrowserModel {
@@ -23,14 +56,17 @@ final class BrowserModel {
     var details: [String: DeviceInfo] = [:]
     private(set) var unavailable: Set<DeviceLink> = []
     var page = BrowserPage.overview
-    var apps: [DeviceApp] = []
-    var icons: [String: NSImage] = [:]
+    // 断连只移除页面引用，重连通过会话校验后才重新显示。USB 和 Wi-Fi 共用同一份清单。
+    @ObservationIgnored private var catalogs: [String: ApplicationCatalog] = [:]
+    private(set) var catalog = ApplicationCatalog()
+    var apps: [DeviceApp] { catalog.items ?? [] }
+    var icons: [String: NSImage] { catalog.icons }
     var visibleRestrictedIDs: Set<String> = []
     var scanning = true
-    var loadingApps = false
+    var loadingApps: Bool { catalog.loading }
     var fileOperationActive = false
     var connectionError: String?
-    var appsError: String?
+    var appsError: String? { catalog.error }
     private var loadTask: Task<Void, Never>?
     private let preferences: UserDefaults
     private static let pinsKey = "pinnedApplicationIDs"
@@ -44,6 +80,14 @@ final class BrowserModel {
 
     var info: DeviceInfo? { selected.flatMap { details[$0.id] } }
     var availableApps: [DeviceApp] { pinnedFirst(apps.filter { $0.access != .restricted }) }
+
+    /// 设备标识仅作内存键。同一台手机更换连接方式后继续复用已完成及进行中的查询。
+    func catalog(for link: DeviceLink) -> ApplicationCatalog {
+        if let existing = catalogs[link.id] { return existing }
+        let list = ApplicationCatalog()
+        catalogs[link.id] = list
+        return list
+    }
 
     /// 分组后保留组内原有顺序，使置顶与表格的列排序可以同时生效。
     func pinnedFirst(_ ordered: [DeviceApp]) -> [DeviceApp] {
@@ -76,7 +120,7 @@ final class BrowserModel {
             let current = try await service.links()
             try Task.checkCancellation()
             guard !fileOperationActive else { return }
-            let retrySelected = retryUnavailable && (connectionError != nil || appsError != nil)
+            let retrySelected = retryUnavailable && (connectionError != nil || (catalog.items == nil && appsError != nil))
             guard force || current != links || (current.isEmpty && connectionError != nil)
                     || retrySelected || (retryUnavailable && !unavailable.isEmpty) else { return }
             let previous = selected
@@ -102,19 +146,20 @@ final class BrowserModel {
         }
     }
 
-    /// 切换时立即清空应用与选择。旧请求即使在断开前完成也不能回填新设备。
+    /// 切换设备时恢复已验证设备的清单。重连或上一次连接失败时，先重新校验设备会话。
     func select(_ link: DeviceLink?, reload: Bool = false) {
+        if let link, selected == link, !reload, connectionError == nil, appsError == nil {
+            page = .overview
+            return
+        }
         loadTask?.cancel()
         if link != selected || !reload {
             page = .overview
-            apps = []
-            icons = [:]
             visibleRestrictedIDs = []
         }
         selected = link
         connectionError = nil
-        appsError = nil
-        loadingApps = link != nil
+        catalog = link.flatMap { details[$0.id] == nil ? nil : catalog(for: $0) } ?? ApplicationCatalog()
         guard let link else { return }
         unavailable.remove(link)
         loadTask = Task {
@@ -126,34 +171,28 @@ final class BrowserModel {
                 guard !Task.isCancelled else { return }
                 details[link.id] = nil
                 unavailable.insert(link)
-                apps = []
-                icons = [:]
+                catalog = ApplicationCatalog()
                 page = .overview
                 connectionError = error.localizedDescription
-                loadingApps = false
                 // 当前设备可能仍未信任，其他已连接设备的名称仍应独立显示。
                 await loadOtherNames()
                 return
             }
-            do {
-                let result = try await service.apps(link)
-                try Task.checkCancellation()
-                // 同包名升级时刷新图标，已卸载的应用不继续保留图片。
-                let versions = Dictionary(uniqueKeysWithValues: apps.map { ($0.id, $0.version) })
-                let unchanged = Set(result.filter { versions[$0.id] == $0.version }.map(\.id))
-                icons = icons.filter { unchanged.contains($0.key) }
-                apps = result
-                if case .sandbox(let id) = page, !availableApps.contains(where: { $0.id == id }) {
-                    page = .applications
-                }
-            } catch {
-                guard !Task.isCancelled else { return }
-                apps = []
-                if case .sandbox = page { page = .applications }
-                appsError = error.localizedDescription
-            }
-            loadingApps = false
+            await loadApplications(on: link)
+            guard !Task.isCancelled else { return }
             await loadOtherNames()
+        }
+    }
+
+    /// 概览刷新、重新激活与重连仅填补首次读取；只有应用页的刷新按钮会强制查询。
+    func loadApplications(on link: DeviceLink, force: Bool = false) async {
+        guard selected == link, info != nil, !force || (page == .applications && !fileOperationActive) else { return }
+        let list = catalog(for: link)
+        catalog = list
+        await list.load(force: force) { [service] in try await service.apps(link) }
+        guard selected == link, list === catalog, !Task.isCancelled else { return }
+        if case .sandbox(let id) = page, !availableApps.contains(where: { $0.id == id }) {
+            page = .applications
         }
     }
 
@@ -179,15 +218,18 @@ final class BrowserModel {
     /// 由窗口的可见请求驱动，失活后取消剩余批次，恢复时保留已加载的图片。
     func loadIcons(_ requested: [String], for link: DeviceLink) async {
         guard !requested.isEmpty, selected == link else { return }
+        let list = catalog
+        let generation = list.generation
         let ids = requested.filter { icons[$0] == nil }
         // 合并表格滚动过程中同一批出现、消失的行，避免短暂掠过就建立设备会话。
         guard !ids.isEmpty else { return }
         try? await Task.sleep(for: .milliseconds(80))
         for start in stride(from: 0, to: ids.count, by: 12) {
             let batch = Array(ids[start...].prefix(12))
-            guard !Task.isCancelled, selected == link, let data = try? await service.icons(batch, on: link),
-                  !Task.isCancelled, selected == link else { return }
-            for (id, value) in data { icons[id] = NSImage(data: value) }
+            guard !Task.isCancelled, selected == link, list === catalog, generation == list.generation,
+                  let data = try? await service.icons(batch, on: link),
+                  !Task.isCancelled, generation == list.generation else { return }
+            for (id, value) in data { list.icons[id] = NSImage(data: value) }
         }
     }
 }

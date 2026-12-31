@@ -5,6 +5,12 @@ struct ContentView: View {
     @Bindable var model: BrowserModel
     @Environment(\.scenePhase) private var phase
 
+    /// 同包名升级后请求列表可能完全不变，仍需补取被淘汰的图标。
+    private struct IconRequest: Equatable {
+        let ids: [String]
+        let generation: Int
+    }
+
     var body: some View {
         NavigationSplitView {
             sidebar.disabled(model.fileOperationActive).navigationSplitViewColumnWidth(min: 192, ideal: 235, max: 310)
@@ -13,9 +19,10 @@ struct ContentView: View {
                 if let message = model.connectionError {
                     ContentUnavailableView("无法连接设备", systemImage: "cable.connector.slash", description: Text(message))
                 } else if let link = model.selected, let info = model.info {
-                    let requests = model.iconRequests(active: phase == .active)
+                    let requests = IconRequest(ids: model.iconRequests(active: phase == .active),
+                                               generation: model.catalog.generation)
                     destination(link, info: info)
-                        .task(id: requests) { await model.loadIcons(requests, for: link) }
+                        .task(id: requests) { await model.loadIcons(requests.ids, for: link) }
                         .id(link)
                 } else if model.selected != nil || model.scanning {
                     ProgressView("正在读取设备信息…")
@@ -35,11 +42,17 @@ struct ContentView: View {
             .toolbar {
                 if !isBrowsingFiles || model.connectionError != nil || model.info == nil {
                     ToolbarItem {
+                        let refreshApps = model.page == .applications && model.info != nil
                         Button("刷新", systemImage: "arrow.clockwise") {
-                            Task { await model.scan(force: true) }
+                            if refreshApps, let link = model.selected {
+                                Task { await model.loadApplications(on: link, force: true) }
+                            } else {
+                                Task { await model.scan(force: true) }
+                            }
                         }
                         .keyboardShortcut("r")
-                        .help("刷新设备与应用（⌘R）")
+                        .disabled(refreshApps && model.loadingApps)
+                        .help(refreshApps ? "重新读取当前设备的应用列表（⌘R）" : "刷新设备信息（⌘R）")
                     }
                 }
             }

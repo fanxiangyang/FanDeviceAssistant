@@ -57,8 +57,9 @@ struct OverviewView: View {
     }
 
     private var appSummary: String {
-        if model.loadingApps { return "正在读取应用…" }
-        if model.appsError != nil { return "查看读取状态" }
+        if model.catalog.items == nil {
+            return model.appsError == nil ? "正在读取应用…" : "查看读取状态"
+        }
         return "\(model.availableApps.count) 个可浏览，共 \(model.apps.count) 个应用"
     }
 

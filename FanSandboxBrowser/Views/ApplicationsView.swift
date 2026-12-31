@@ -6,16 +6,22 @@ struct ApplicationsView: View {
     @State private var query = ""
     @State private var availableOnly = true
     @State private var selection: String?
-    @State private var order = [KeyPathComparator(\DeviceApp.name, comparator: .localizedStandard)]
+    private static let nameOrder = [KeyPathComparator(\DeviceApp.name, comparator: .localizedStandard)]
+    @State private var order = nameOrder
 
     private var apps: [DeviceApp] {
-        let ordered = model.apps.filter { !availableOnly || $0.access != .restricted }
-            .filter { query.isEmpty || $0.name.localizedStandardContains(query) || $0.id.localizedStandardContains(query) }
-            .sorted(using: order)
-        return model.pinnedFirst(ordered)
+        // 设备端读取完成时已经按名称自然排序。图标更新和切换范围时复用该顺序。
+        var rows = model.apps
+        if availableOnly { rows = rows.filter { $0.access != .restricted } }
+        if !query.isEmpty {
+            rows = rows.filter { $0.name.localizedStandardContains(query) || $0.id.localizedStandardContains(query) }
+        }
+        if order != Self.nameOrder { rows.sort(using: order) }
+        return model.pinnedFirst(rows)
     }
 
     var body: some View {
+        let apps = self.apps
         VStack(spacing: 0) {
             HStack {
                 Picker("应用范围", selection: $availableOnly) {
@@ -24,6 +30,10 @@ struct ApplicationsView: View {
                 }
                 .pickerStyle(.segmented).labelsHidden().fixedSize()
                 Spacer()
+                if let error = model.appsError, model.catalog.items != nil {
+                    Label("刷新失败，已保留上次列表", systemImage: "exclamationmark.triangle")
+                        .font(.callout).foregroundStyle(.orange).help(error)
+                }
                 if model.loadingApps { ProgressView().controlSize(.small) }
             }
             .padding(.horizontal, 18).padding(.vertical, 12)
@@ -87,7 +97,7 @@ struct ApplicationsView: View {
                 if let app = apps.first(where: { ids.contains($0.id) }) { open(app) }
             }
             .overlay {
-                if let message = model.appsError {
+                if let message = model.appsError, model.catalog.items == nil {
                     ContentUnavailableView("应用加载失败", systemImage: "exclamationmark.triangle", description: Text(message))
                 } else if apps.isEmpty && !model.loadingApps {
                     if query.isEmpty {
