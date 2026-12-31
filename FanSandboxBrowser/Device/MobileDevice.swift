@@ -65,6 +65,11 @@ nonisolated struct MobileDevice {
         }
     }
 
+    /// AmountDataAvailable 已扣除预留空间。TotalDataAvailable 在部分设备上远高于实际空闲量，不能作为回退值。
+    static func availableBytes(in disk: [String: Any]) -> Int64? {
+        (disk["AmountDataAvailable"] as? NSNumber)?.int64Value
+    }
+
     /// 分域读取电池、磁盘和指定的基础字段，避免拉取完整设备配置。
     func info() throws -> DeviceInfo {
         let read = try Self.function("AMDeviceCopyValue", (@convention(c) (Handle, CFString?, CFString?) -> Unmanaged<CFTypeRef>?).self)
@@ -90,7 +95,7 @@ nonisolated struct MobileDevice {
             battery: charge.flatMap { (0...100).contains($0) ? $0 : nil },
             charging: (battery["BatteryIsCharging"] as? NSNumber)?.boolValue == true,
             capacity: (disk["TotalDiskCapacity"] as? NSNumber)?.int64Value,
-            available: (disk["TotalDataAvailable"] as? NSNumber)?.int64Value
+            available: Self.availableBytes(in: disk)
         )
     }
 

@@ -27,10 +27,10 @@ nonisolated struct DeviceInfo: Sendable {
     var isPad: Bool { model.hasPrefix("iPad") || productType?.hasPrefix("iPad") == true }
     var system: String { (isPad ? "iPadOS " : "iOS ") + (version ?? "—") }
 
-    /// 容量来自不同的系统字段，避免异常值超出进度条。
-    var used: Int64? {
+    /// 仅表示当前空闲比例。缓存和预留空间仍占用磁盘，不能用差值推算设备「设置」中的已用容量。
+    var freeFraction: Double? {
         guard let capacity, capacity > 0, let available, (0...capacity).contains(available) else { return nil }
-        return capacity - available
+        return Double(available) / Double(capacity)
     }
 }
 

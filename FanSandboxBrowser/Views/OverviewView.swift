@@ -84,23 +84,34 @@ struct OverviewView: View {
                 Text(info.name).font(.system(size: 25, weight: .bold))
                     .lineLimit(1).minimumScaleFactor(0.72).help(info.name)
                 Text(info.model + "  ·  " + info.system).foregroundStyle(.secondary)
-                if let used = info.used, let total = info.capacity, let free = info.available {
+                if let total = info.capacity, total > 0 {
                     HStack(alignment: .firstTextBaseline) {
                         Text("存储空间").fontWeight(.medium)
                         Spacer()
-                        Text("可用 \(storage(free))").foregroundStyle(.secondary)
+                        Text("总容量 \(storage(total))").foregroundStyle(.secondary)
                     }
                     .padding(.top, 12)
-                    GeometryReader { proxy in
-                        Capsule().fill(.quaternary)
-                            .overlay(alignment: .leading) {
-                                Capsule().fill(LinearGradient(colors: [.indigo, .blue, .cyan],
-                                                              startPoint: .leading, endPoint: .trailing))
-                                    .frame(width: proxy.size.width * CGFloat(used) / CGFloat(total))
-                            }
+                    if let fraction = info.freeFraction, let free = info.available {
+                        GeometryReader { proxy in
+                            Capsule().fill(.quaternary)
+                                .overlay(alignment: .leading) {
+                                    Capsule().fill(LinearGradient(colors: [.indigo, .blue, .cyan],
+                                                                  startPoint: .leading, endPoint: .trailing))
+                                        .frame(width: proxy.size.width * fraction)
+                                }
+                        }
+                        .frame(height: 8)
+                        .help("彩色部分表示当前空闲比例。按 ⌘R 刷新。")
+                        HStack(alignment: .firstTextBaseline) {
+                            Text("当前空闲 \(storage(free))").fontWeight(.medium)
+                            Spacer()
+                            Text("未计入可清理空间").foregroundStyle(.secondary)
+                        }
+                        .font(.callout)
+                        .help("系统可按需清理缓存等数据，因此设备「设置」中的可用容量可能更高。")
+                    } else {
+                        Text("暂时无法读取空闲空间").font(.callout).foregroundStyle(.secondary)
                     }
-                    .frame(height: 8)
-                    Text("已用 \(storage(used)) / \(storage(total))").font(.callout).foregroundStyle(.secondary)
                 }
             }
         }
@@ -119,7 +130,7 @@ struct OverviewView: View {
     /// 存储与系统容量采用十进制单位，避免换算为不同进制后难以比较。
     private func storage(_ bytes: Int64) -> String {
         let value = Double(bytes) / 1_000_000_000
-        return value.formatted(.number.precision(.fractionLength(0...1))) + " GB"
+        return value.formatted(.number.precision(.fractionLength(0...2))) + " GB"
     }
 
     /// 两个入口直接进入当前设备，应用数量在列表加载完成后更新。

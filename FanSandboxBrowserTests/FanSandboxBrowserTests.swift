@@ -55,16 +55,35 @@ struct FanSandboxBrowserTests {
         #expect(!FileSource.crashes.canDelete(regular))
     }
 
+    /// 区分已扣除预留的当前可用量与其他容量字段，防止误报和重复扣减。
+    @Test func availableDiskSpace() {
+        var disk: [String: Any] = [
+            "TotalDiskCapacity": 128_000_000_000,
+            "TotalDataAvailable": 97_000_000_000,
+            "AmountDataAvailable": 19_250_000_000,
+            "AmountDataReserved": 210_000_000
+        ]
+        #expect(MobileDevice.availableBytes(in: disk) == 19_250_000_000)
+        disk["AmountDataAvailable"] = 0
+        #expect(MobileDevice.availableBytes(in: disk) == 0)
+        disk["AmountDataAvailable"] = nil
+        #expect(MobileDevice.availableBytes(in: disk) == nil)
+    }
+
     /// 对不一致的存储读数隐藏进度，避免显示负容量或越界比例。
     @Test func storageLimits() {
-        func used(capacity: Int64?, available: Int64?) -> Int64? {
+        func freeFraction(capacity: Int64?, available: Int64?) -> Double? {
             DeviceInfo(name: "Example", model: "iPad", productType: nil, version: nil, build: nil,
                        serial: nil, modelNumber: nil, architecture: nil, battery: nil, charging: false,
-                       capacity: capacity, available: available).used
+                       capacity: capacity, available: available).freeFraction
         }
-        #expect(used(capacity: nil, available: 50) == nil)
-        #expect(used(capacity: 128, available: 129) == nil)
-        #expect(used(capacity: 128, available: 0) == 128)
-        #expect(used(capacity: 128, available: 50) == 78)
+        #expect(freeFraction(capacity: nil, available: 50) == nil)
+        #expect(freeFraction(capacity: 0, available: 0) == nil)
+        #expect(freeFraction(capacity: 128, available: nil) == nil)
+        #expect(freeFraction(capacity: 128, available: -1) == nil)
+        #expect(freeFraction(capacity: 128, available: 129) == nil)
+        #expect(freeFraction(capacity: 128, available: 0) == 0)
+        #expect(freeFraction(capacity: 128, available: 32) == 0.25)
+        #expect(freeFraction(capacity: 128, available: 128) == 1)
     }
 }
