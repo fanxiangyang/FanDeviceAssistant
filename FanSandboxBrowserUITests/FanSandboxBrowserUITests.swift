@@ -2,6 +2,39 @@ import XCTest
 
 /// 实际启动原生窗口，仅检查只读导航，允许机器没有连接设备。
 final class FanSandboxBrowserUITests: XCTestCase {
+    /// 不依赖设备连接。连续打开只应有一个关于窗口，关闭后仍可从菜单再次打开。
+    @MainActor
+    func testAboutWindow() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)"]
+        app.launch()
+        let main = app.windows["browser"]
+        let about = app.windows["about"]
+        XCTAssertTrue(main.waitForExistence(timeout: 8))
+        XCTAssertFalse(about.exists)
+
+        func openAbout() {
+            app.menuBars.menuBarItems["超凡设备助手"].click()
+            app.menuItems["关于超凡设备助手"].click()
+            XCTAssertTrue(about.waitForExistence(timeout: 5))
+        }
+        openAbout()
+        XCTAssertTrue(about.staticTexts["版本号"].exists)
+        XCTAssertTrue(about.staticTexts["构建号"].exists)
+        XCTAssertTrue(about.staticTexts["意见反馈"].exists)
+        openAbout()
+        XCTAssertEqual(app.windows.matching(identifier: "about").count, 1)
+        about.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(about.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(main.exists)
+        openAbout()
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(main.waitForExistence(timeout: 8))
+        XCTAssertFalse(about.exists)
+    }
+
     /// 连接成功时通过快捷键切换应用与概览，无设备时检查引导和刷新入口。
     @MainActor
     func testBrowserWindow() throws {

@@ -1,12 +1,13 @@
 import SwiftUI
 
-/// 单窗口设备工具，共享一个设备会话调度器，避免重复建立连接。
+/// 设备会话只由主窗口管理，关于窗口独立展示本地应用信息。
 @main
 struct FanSandboxBrowserApp: App {
     /// 与访达和应用菜单共用 InfoPlist 的本地化名称，避免默认窗口标题随改名失效。
     static let displayName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "FanDevice"
 
     @State private var model = BrowserModel()
+    @Environment(\.openWindow) private var openWindow
 
     var body: some Scene {
         Window(Self.displayName, id: "browser") {
@@ -15,6 +16,9 @@ struct FanSandboxBrowserApp: App {
         }
         .defaultSize(width: 1060, height: 710)
         .commands {
+            CommandGroup(replacing: .appInfo) {
+                Button(AboutView.title) { openWindow(id: "about") }
+            }
             SidebarCommands()
             CommandMenu("浏览") {
                 Group {
@@ -32,5 +36,18 @@ struct FanSandboxBrowserApp: App {
                 }
             }
         }
+
+        // 单例窗口仅由应用菜单唤起，关闭后或下次启动时不自动恢复。
+        Window(AboutView.title, id: "about") {
+            AboutView()
+                .windowMinimizeBehavior(.disabled)
+                .windowFullScreenBehavior(.disabled)
+        }
+        .windowStyle(.hiddenTitleBar)
+        .windowBackgroundDragBehavior(.enabled)
+        .windowResizability(.contentSize)
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
+        .commandsRemoved()
     }
 }
