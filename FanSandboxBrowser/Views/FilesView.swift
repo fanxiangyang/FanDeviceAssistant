@@ -16,15 +16,23 @@ struct FilesView: View {
     @State private var preview: URL?
     @State private var previewFolder: URL?
     @State private var exported: [URL] = []
+    @State private var progress: ExportProgress?
+    @State private var transferID: UUID?
+    @State private var promises: [PromisedFile] = []
+    @State private var acceptingDrops = false
+    @State private var showingFiles = false
 
     /// 共享文档从授权目录开始，日志优先显示最新报告。
     init(model: BrowserModel, link: DeviceLink, source: FileSource) {
         self.model = model
         self.link = link
         self.source = source
-        _tree = State(initialValue: FileTree(root: source.root, newestFirst: source == .crashes) { path in
-            try await model.service.list(path, in: source, on: link)
-        })
+        let position = model.fileLocations[link, source]
+        _tree = State(initialValue: FileTree(root: source.root, newestFirst: source == .crashes,
+                                             expanded: position.expanded, selection: position.selection,
+                                             loadBatches: { path, batch in
+            try await model.service.list(path, in: source, on: link, batch: batch)
+        }))
     }
 
     private var chosen: [DeviceFile] {
@@ -49,10 +57,16 @@ struct FilesView: View {
         .navigationSubtitle(subtitle)
         .searchable(text: $tree.query, placement: .toolbar, prompt: "搜索已展开的项目")
         .toolbar { actions }
+        .onAppear { showingFiles = true }
         .task(id: refresh) {
             if refresh == 0 { await tree.start() } else { await tree.refresh() }
         }
         .onDisappear {
+            showingFiles = false
+            // 断连时设备列表已清理旧路径，页面退出不能把旧状态写回。
+            if model.links.contains(where: { $0.id == link.id }) {
+                model.fileLocations[link, source] = .init(expanded: tree.expanded, selection: tree.rememberedSelection)
+            }
             operation?.cancel()
             tree.cancelRequests()
             Task { await model.service.endBrowsing(source, on: link) }
@@ -102,7 +116,7 @@ struct FilesView: View {
             if source != .crashes {
                 Button("删除", systemImage: "trash", role: .destructive) { pendingDelete = single }
                     .help("从设备删除（⌘⌫）").keyboardShortcut(.delete)
-                    .disabled(busy || single.map(source.canDelete) != true)
+                    .disabled(busy || single.map(canDelete) != true)
             }
             Button("刷新", systemImage: "arrow.clockwise") { refresh += 1 }
                 .help("刷新目录（⌘R）").keyboardShortcut("r").disabled(busy)
@@ -163,6 +177,12 @@ struct FilesView: View {
                     }
                 }
                 .padding(.vertical, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay {
+                    if !busy && item.kind != .link {
+                        FileDrag(entries: { dragEntries(item) }, open: { open(item) }, write: receive)
+                    }
+                }
             }.width(min: 165, ideal: 330)
             TableColumn("修改日期", value: \.sortDate) { item in
                 Text(item.modified?.formatted(.dateTime.year().month(.twoDigits).day().hour().minute().second()) ?? "—")
@@ -185,12 +205,13 @@ struct FilesView: View {
             if rows.count == 1, let entry = rows.first {
                 Button(entry.isFolder ? (tree.expanded.contains(entry.path) ? "折叠" : "展开") : "快速查看") { open(entry) }
                     .disabled(busy || entry.kind == .link)
-                if source.canDelete(entry) {
+                if canDelete(entry) {
                     Button("从设备删除…", role: .destructive) { pendingDelete = entry }.disabled(busy)
                 }
                 Divider()
             }
             if !rows.isEmpty {
+                Button("复制相对路径") { copyPaths(rows) }
                 Button("导出到 Mac…") { chooseDirectory(rows) }
                     .disabled(busy || rows.contains { $0.kind == .link })
             }
@@ -204,7 +225,7 @@ struct FilesView: View {
     private var stateView: some View {
         if tree.refreshing && tree.visible.isEmpty {
             ProgressView("正在读取目录…")
-        } else if let loadError = tree.errors[source.root] {
+        } else if let loadError = tree.errors[source.root], tree.children(of: source.root).isEmpty {
             ContentUnavailableView("无法打开目录", systemImage: "folder.badge.questionmark",
                                    description: Text(loadError))
         } else if tree.isEmpty(source.root) {
@@ -217,10 +238,19 @@ struct FilesView: View {
     private var statusBar: some View {
         HStack(spacing: 8) {
             if operation != nil {
-                ProgressView().controlSize(.small)
-                Text(activity)
-                Spacer()
+                if let progress {
+                    transferStatus(progress)
+                } else {
+                    ProgressView().controlSize(.small)
+                    Text(activity)
+                    Spacer()
+                }
                 Button("取消") { operation?.cancel() }.buttonStyle(.borderless)
+            } else if !tree.refreshing, !tree.errors.isEmpty, !tree.children(of: source.root).isEmpty {
+                Label("部分目录读取失败，已保留原有内容", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange).lineLimit(1)
+                Spacer()
+                Button("重试") { refresh += 1 }.buttonStyle(.borderless)
             } else {
                 if tree.refreshing { ProgressView().controlSize(.mini) }
                 Text(tree.selection.isEmpty ? "\(tree.visible.count) 个项目" : "已选中 \(tree.selection.count) 个项目")
@@ -232,12 +262,43 @@ struct FilesView: View {
                 } else if source == .crashes {
                     Label("日志只读", systemImage: "lock")
                 } else {
-                    Text("双击展开或预览 · ⌘D 导出到 Mac")
+                    Text("双击展开或预览 · 拖到访达或按 ⌘D 导出")
                 }
             }
         }
         .font(.callout).foregroundStyle(.secondary)
         .padding(.horizontal, 17).frame(height: 38)
+    }
+
+    /// 目录先统计所选子树，空文件没有可用的百分比。
+    @ViewBuilder
+    private func transferStatus(_ progress: ExportProgress) -> some View {
+        if let total = progress.total, total > 0 {
+            ProgressView(value: Double(progress.bytes), total: Double(total))
+                .progressViewStyle(.linear).frame(minWidth: 45, maxWidth: 160)
+            Text("\(formattedSize(progress.bytes)) / \(formattedSize(total))")
+                .monospacedDigit().lineLimit(1)
+            Spacer(minLength: 0)
+            if progress.bytesPerSecond > 0 {
+                Text("\(formattedSize(Int64(progress.bytesPerSecond))) / 秒").monospacedDigit().lineLimit(1)
+            }
+        } else {
+            ProgressView().controlSize(.small)
+            Text(progress.bytes > 0 ? "已传输 \(formattedSize(progress.bytes))" : "正在准备导出…")
+            Spacer()
+        }
+    }
+
+    /// 以沙盒或日志区为基准，保留共享应用的 Documents 前缀。
+    private func copyPaths(_ rows: [DeviceFile]) {
+        let paths = rows.map { String($0.path.dropFirst()) }.joined(separator: "\n")
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(paths, forType: .string)
+    }
+
+    /// 读取未完成的父目录可能还有回包，避免删除完成后被旧快照覆盖。
+    private func canDelete(_ file: DeviceFile) -> Bool {
+        !tree.isLoading(file.parent) && source.canDelete(file)
     }
 
     /// 搜索结果返回树形展示后选中原来的上级节点。
@@ -305,13 +366,65 @@ struct FilesView: View {
         panel.message = "将 \(entries.count) 个项目导出到 Mac，同名项目会自动编号。"
         guard panel.runModal() == .OK, let directory = panel.url, model.selected == link else { return }
         perform("正在导出 \(entries.count) 个项目…") {
-            exported = try await model.service.export(entries, in: source, on: link, to: directory)
+            exported = try await export(entries, to: directory)
+        }
+    }
+
+    /// 从未选中的行起拖时仅导出这一项，不连带之前选中的其他文件。
+    private func dragEntries(_ item: DeviceFile) -> [DeviceFile] {
+        guard !busy else { return [] }
+        let rows = tree.selection.contains(item.path) ? chosen : [item]
+        guard !rows.contains(where: { $0.kind == .link }) else { return [] }
+        return tree.exportRoots(rows)
+    }
+
+    /// 访达按项目请求写入。逐项兑现同次拖动，取消时通知剩余接收方，已成功交付的文件保留。
+    private func receive(_ request: PromisedFile) {
+        guard showingFiles, model.selected == link, acceptingDrops || !busy else {
+            request.finish(CocoaError(.userCancelled))
+            return
+        }
+        promises.append(request)
+        guard !acceptingDrops else { return }
+        acceptingDrops = true
+        perform("正在拖放导出…") {
+            defer {
+                acceptingDrops = false
+                let pending = promises
+                promises.removeAll()
+                for file in pending { file.finish(CocoaError(.userCancelled)) }
+            }
+            while !promises.isEmpty {
+                try Task.checkCancellation()
+                let file = promises.removeFirst()
+                do {
+                    let saved = try await export([file.item], to: file.destination.deletingLastPathComponent(),
+                                                 promisedURL: file.destination)
+                    exported.append(contentsOf: saved)
+                    file.finish(nil)
+                } catch {
+                    file.finish(error)
+                    throw error
+                }
+            }
+        }
+    }
+
+    /// 进度回调可能晚于上一项完成，不能让它更新下一项的进度条。
+    private func export(_ entries: [DeviceFile], to directory: URL, promisedURL: URL? = nil) async throws -> [URL] {
+        let id = UUID()
+        transferID = id
+        defer { transferID = nil; progress = nil }
+        return try await model.service.export(entries, in: source, on: link, to: directory, promisedURL: promisedURL) { value in
+            Task { @MainActor in
+                if transferID == id { progress = value }
+            }
         }
     }
 
     /// 确认框捕获的是发起删除时的快照，不从当前选择再次推断目标。
     private func delete(_ item: DeviceFile) {
-        guard model.selected == link else { return }
+        guard model.selected == link, canDelete(item), !busy else { return }
         perform("正在删除…") {
             try await model.service.delete(item, in: source, on: link)
             tree.selection.removeAll()

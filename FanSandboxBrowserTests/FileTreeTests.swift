@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import FanSandboxBrowser
 
@@ -135,5 +136,166 @@ struct FileTreeTests {
         await tree.toggle(folder)
         #expect(count == 1)
         #expect(tree.visible == [folder, file])
+    }
+
+    /// 以状态变化而非固定延时推进模拟的设备读取，超时时仍释放待完成的读取。
+    private func waitUntil(_ ready: () -> Bool) async {
+        let timeout = ContinuousClock.now + .seconds(3)
+        while !ready() && .now < timeout { try? await Task.sleep(for: .milliseconds(2)) }
+        #expect(ready())
+    }
+
+    /// 首批可见，后续只追加；最终按最后一次表头选择排序，不遗漏回调未覆盖的尾部。
+    @Test func progressiveRootAndOrderChanges() async {
+        let first = DeviceFile(path: "/log12", kind: .file, size: 1, modified: nil)
+        let second = DeviceFile(path: "/log2", kind: .file, size: 2, modified: nil)
+        let folder = item("/tmp")
+        let gate = AsyncStream<Void>.makeStream()
+        let tree = FileTree(root: "/") { _, batch in
+            batch([first])
+            batch([second])
+            for await _ in gate.stream {}
+            return [first, second, folder]
+        }
+        let read = Task { await tree.start() }
+        await waitUntil { tree.visible.count == 2 }
+        #expect(tree.visible == [first, second])
+        #expect(tree.isPartial("/"))
+        tree.order = [KeyPathComparator(\.sortSize)]
+        tree.order = [KeyPathComparator(\.sortSize, order: .reverse)]
+        gate.continuation.finish()
+        await read.value
+        #expect(!tree.isPartial("/"))
+        #expect(tree.visible == [second, first, folder])
+
+        tree.order = [KeyPathComparator(\.sortDate)]
+        tree.order = [KeyPathComparator(\.name, comparator: .localizedStandard)]
+        await tree.sorting?.value
+        #expect(tree.visible == [folder, second, first])
+    }
+
+    /// 收起后才收到首批时不能把隐藏子项插到父行后面；读取失败也不能缓存半个目录。
+    @Test func collapseBeforeFirstBatchAndRetry() async {
+        let folder = item("/A"), file = item("/A/log", .file)
+        let gate = AsyncStream<Void>.makeStream()
+        var attempt = 0
+        let tree = FileTree(root: "/") { path, batch in
+            if path == "/" { return [folder] }
+            attempt += 1
+            if attempt == 1 {
+                batch([file])
+                for await _ in gate.stream {}
+                throw BrowserError("中断")
+            }
+            return []
+        }
+        await tree.start()
+        let read = tree.setExpanded(true, for: folder)
+        tree.setExpanded(false, for: folder)
+        await waitUntil { tree.isPartial(folder.path) }
+        #expect(tree.visible == [folder])
+        tree.setExpanded(true, for: folder)
+        #expect(tree.visible == [folder, file])
+        gate.continuation.finish()
+        await read?.value
+        #expect(tree.visible == [folder])
+        #expect(!tree.isPartial(folder.path))
+        #expect(tree.errors[folder.path] != nil)
+        await tree.toggle(folder)
+        #expect(attempt == 2)
+        #expect(tree.isEmpty(folder.path))
+    }
+
+    /// 再次打开时从根逐层核实。断线和子目录读取失败保留路径，不向设备请求已经消失的分支。
+    @Test func restorePositionAndRetryFailedBranch() async {
+        let folder = item("/A"), child = item("/A/sub"), file = item("/A/sub/log", .file)
+        let contents = ["/": [folder], folder.path: [child], child.path: [file]]
+        var failed: String? = "/"
+        var reads: [String] = []
+        let tree = FileTree(root: "/", expanded: [folder.path, child.path, "/AB"],
+                            selection: [folder.path, file.path, "/AB/removed"]) { path, _ in
+            reads.append(path)
+            if path == failed { throw BrowserError("读取失败") }
+            return contents[path] ?? []
+        }
+        await tree.start()
+        #expect(tree.errors["/"] != nil)
+        #expect(tree.selection.isEmpty)
+        #expect(tree.rememberedSelection.contains(file.path))
+        failed = folder.path
+        await tree.refresh()
+        #expect(tree.visible == [folder])
+        #expect(tree.expanded == [folder.path, child.path])
+        #expect(tree.selection == [folder.path])
+        #expect(tree.rememberedSelection == [folder.path, file.path])
+        #expect(tree.errors[folder.path] != nil)
+        failed = nil
+        await tree.toggle(folder)
+        await tree.toggle(folder)
+        #expect(tree.visible == [folder, child, file])
+        #expect(tree.errors.isEmpty)
+        #expect(tree.selection == [folder.path, file.path])
+        #expect(!reads.contains("/AB"))
+    }
+
+    /// 刷新成功的分支独立更新，失败分支及其选择原样保留。恢复连接后只清理已消失的选择。
+    @Test func failedRefreshPreservesOldTreeAndSelection() async {
+        let a = item("/A"), child = item("/A/old", .file), keep = item("/keep", .file)
+        let removed = item("/AB", .file)
+        var contents = ["/": [a, removed, keep], a.path: [child]]
+        var failed: String?
+        let tree = FileTree(root: "/") { path in
+            if path == failed { throw BrowserError("读取失败") }
+            return contents[path] ?? []
+        }
+        await tree.start()
+        await tree.toggle(a)
+        tree.selection = [child.path, keep.path, removed.path]
+        let before = tree.visible
+        failed = "/"
+        await tree.refresh()
+        #expect(tree.visible == before)
+        #expect(tree.errors["/"] != nil)
+        #expect(tree.selection.count == 3)
+
+        contents = ["/": [a, keep]]
+        failed = a.path
+        await tree.refresh()
+        #expect(tree.visible == [a, child, keep])
+        #expect(tree.selection == [child.path, keep.path])
+        #expect(tree.errors[a.path] != nil)
+
+        failed = nil
+        await tree.refresh()
+        #expect(tree.visible == [a, keep])
+        #expect(tree.selection == [keep.path])
+        #expect(tree.expanded == [a.path])
+        #expect(tree.errors.isEmpty)
+    }
+
+    /// 页面退出后到达的回调与完整结果都不能覆盖后续请求。
+    @Test func cancelledBatchesCannotReplaceNewRead() async {
+        let stale = item("/old"), fresh = item("/new")
+        let gate = AsyncStream<Void>.makeStream()
+        var attempt = 0
+        let tree = FileTree(root: "/") { _, batch in
+            attempt += 1
+            if attempt == 1 {
+                batch([stale])
+                for await _ in gate.stream {}
+                batch([stale])
+                return [stale]
+            }
+            return [fresh]
+        }
+        let read = Task { await tree.start() }
+        await waitUntil { tree.isPartial("/") }
+        tree.cancelRequests()
+        await tree.start()
+        gate.continuation.finish()
+        await read.value
+        #expect(tree.visible == [fresh])
+        #expect(!tree.isLoading("/"))
+        #expect(tree.errors.isEmpty)
     }
 }

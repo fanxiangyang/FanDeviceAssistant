@@ -45,18 +45,24 @@ actor DeviceService {
     }
 
     /// 首次打开建立文件服务，后续展开复用。旧连接超时或被设备中断时只重试一次只读请求。
-    func list(_ path: String, in source: FileSource, on link: DeviceLink) throws -> [DeviceFile] {
+    func list(_ path: String, in source: FileSource, on link: DeviceLink,
+              batch: @Sendable ([DeviceFile]) -> Void = { _ in }) throws -> [DeviceFile] {
         try Task.checkCancellation()
+        var delivered = false
         if let current = browsing, current.link == link, current.source == source {
             do {
-                return try current.client.list(path, browsing: true)
+                return try current.client.list(path, browsing: true) { rows in
+                    delivered = true
+                    batch(rows)
+                }
             } catch {
                 try Task.checkCancellation()
             }
         }
         browsing = nil
         return try files(link, source) { client in
-            let rows = try client.list(path, browsing: true)
+            // 旧连接已交付部分行时，重试只用最终快照替换，避免混合两次枚举的同名项目。
+            let rows = try client.list(path, browsing: true) { if !delivered { batch($0) } }
             try Task.checkCancellation()
             browsing = (link, source, client)
             return rows
@@ -69,9 +75,13 @@ actor DeviceService {
     }
 
     /// 只在用户选中目录并点击导出时递归。
-    func export(_ entries: [DeviceFile], in source: FileSource, on link: DeviceLink, to directory: URL) throws -> [URL] {
+    func export(
+        _ entries: [DeviceFile], in source: FileSource, on link: DeviceLink, to directory: URL,
+        promisedURL: URL? = nil, progress: (@Sendable (ExportProgress) -> Void)? = nil
+    ) throws -> [URL] {
         try files(link, source) { client in
-            try FileExport.save(entries, to: directory, list: { try client.list($0) }, download: client.download)
+            try FileExport.save(entries, to: directory, promisedURL: promisedURL, progress: progress,
+                                list: { try client.list($0) }, download: client.download)
         }
     }
 

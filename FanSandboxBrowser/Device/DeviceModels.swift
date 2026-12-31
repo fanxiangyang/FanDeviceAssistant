@@ -115,12 +115,21 @@ nonisolated struct DeviceFile: Identifiable, Hashable, Sendable {
     }
 
     let path: String
+    let name: String
     let kind: Kind
     let size: Int64?
     let modified: Date?
 
+    /// 构造目录项时仅截取一次文件名，避免表格排序的每次比较都拆分整条路径。
+    init(path: String, kind: Kind, size: Int64?, modified: Date?) {
+        self.path = path
+        self.name = (path as NSString).lastPathComponent
+        self.kind = kind
+        self.size = size
+        self.modified = modified
+    }
+
     var id: String { path }
-    var name: String { String(path.split(separator: "/").last ?? "") }
     var parent: String { (path as NSString).deletingLastPathComponent }
     var isFolder: Bool { kind == .folder }
     var sortSize: Int64 { size ?? -1 }

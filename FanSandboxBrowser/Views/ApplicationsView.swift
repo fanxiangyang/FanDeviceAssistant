@@ -9,9 +9,10 @@ struct ApplicationsView: View {
     @State private var order = [KeyPathComparator(\DeviceApp.name, comparator: .localizedStandard)]
 
     private var apps: [DeviceApp] {
-        (availableOnly ? model.availableApps : model.apps)
+        let ordered = model.apps.filter { !availableOnly || $0.access != .restricted }
             .filter { query.isEmpty || $0.name.localizedStandardContains(query) || $0.id.localizedStandardContains(query) }
             .sorted(using: order)
+        return model.pinnedFirst(ordered)
     }
 
     var body: some View {
@@ -38,6 +39,12 @@ struct ApplicationsView: View {
                     }
                     .padding(.vertical, 6)
                     .help(app.name + "\n" + app.id)
+                    .onAppear {
+                        if app.access == .restricted { model.visibleRestrictedIDs.insert(app.id) }
+                    }
+                    .onDisappear {
+                        if app.access == .restricted { model.visibleRestrictedIDs.remove(app.id) }
+                    }
                 }
                 .width(min: 175, ideal: 240)
                 TableColumn("版本", value: \.version).width(min: 55, ideal: 76, max: 115)
@@ -50,16 +57,27 @@ struct ApplicationsView: View {
                         .foregroundStyle(app.access == .restricted ? Color.secondary : Color.accentColor)
                 }.width(76)
                 TableColumn("") { app in
-                    Button("浏览") { open(app) }
-                        .buttonStyle(.bordered)
-                        .tint(.accentColor)
-                        .controlSize(.small)
-                        .disabled(app.access == .restricted)
-                }.width(56)
+                    HStack(spacing: 8) {
+                        let pinned = model.pinnedIDs.contains(app.id)
+                        Button(pinned ? "取消固定" : "固定到顶部", systemImage: pinned ? "pin.fill" : "pin") {
+                            model.togglePin(app)
+                        }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(pinned ? Color.accentColor : .secondary)
+                        .help(pinned ? "取消固定" : "在这台 Mac 上固定到顶部")
+                        Button("浏览") { open(app) }
+                            .buttonStyle(.bordered)
+                            .tint(.accentColor)
+                            .controlSize(.small)
+                            .disabled(app.access == .restricted)
+                    }
+                }.width(86)
             }
             .contextMenu(forSelectionType: String.self) { ids in
                 if let app = apps.first(where: { ids.contains($0.id) }) {
                     Button("浏览文件") { open(app) }.disabled(app.access == .restricted)
+                    PinAppButton(model: model, app: app)
                     Button("复制包名") {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(app.id, forType: .string)
@@ -87,6 +105,7 @@ struct ApplicationsView: View {
                 .padding(.horizontal, 18).padding(.vertical, 10)
         }
         .searchable(text: $query, placement: .toolbar, prompt: "搜索应用或包名")
+        .onDisappear { model.visibleRestrictedIDs.removeAll() }
     }
 
     /// 键盘、双击和浏览按钮共用同一访问检查。

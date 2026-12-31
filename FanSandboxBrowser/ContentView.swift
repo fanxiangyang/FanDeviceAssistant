@@ -13,7 +13,9 @@ struct ContentView: View {
                 if let message = model.connectionError {
                     ContentUnavailableView("无法连接设备", systemImage: "cable.connector.slash", description: Text(message))
                 } else if let link = model.selected, let info = model.info {
+                    let requests = model.iconRequests(active: phase == .active)
                     destination(link, info: info)
+                        .task(id: requests) { await model.loadIcons(requests, for: link) }
                         .id(link)
                 } else if model.selected != nil || model.scanning {
                     ProgressView("正在读取设备信息…")
@@ -77,6 +79,7 @@ struct ContentView: View {
                 }
                 ForEach(model.links) { link in
                     let info = model.details[link.id]
+                    let failed = model.unavailable.contains(link)
                     Button {
                         model.select(link)
                     } label: {
@@ -84,12 +87,15 @@ struct ContentView: View {
                             DeviceArtwork(isPad: info?.isPad == true)
                                 .frame(width: 26, height: 40)
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(info?.name ?? "Apple 设备").fontWeight(.medium).lineLimit(1)
+                                Text(info?.name ?? (failed ? "连接失败" : "Apple 设备")).fontWeight(.medium).lineLimit(1)
                                 Text([info?.model, link.transport].compactMap { $0 }.joined(separator: " · "))
                                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                             }
                             Spacer(minLength: 0)
-                            if link == model.selected {
+                            if failed {
+                                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                                    .accessibilityLabel("连接失败，点按重试")
+                            } else if link == model.selected {
                                 Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.accentColor)
                                     .accessibilityLabel("当前设备")
                             }
@@ -98,7 +104,7 @@ struct ContentView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help(info?.name ?? link.transport)
+                    .help(failed ? "请解锁设备并确认信任，点按重试" : info?.name ?? link.transport)
                 }
             }
             Section("浏览") {
@@ -115,12 +121,19 @@ struct ContentView: View {
                     }
                     ForEach(model.availableApps) { app in
                         Label {
-                            Text(app.name).lineLimit(1)
+                            HStack(spacing: 4) {
+                                Text(app.name).lineLimit(1)
+                                if model.pinnedIDs.contains(app.id) {
+                                    Spacer(minLength: 0)
+                                    Image(systemName: "pin.fill").font(.caption).accessibilityLabel("已固定")
+                                }
+                            }
                         } icon: {
                             AppIcon(image: model.icons[app.id], size: 21)
                         }
                         .tag(BrowserPage.sandbox(app.id))
-                        .help(app.name + " · " + app.id)
+                        .contextMenu { PinAppButton(model: model, app: app) }
+                        .help(app.name + " · " + app.id + "\n右键可固定或取消固定")
                     }
                 }
             }
@@ -146,6 +159,19 @@ struct ContentView: View {
             } else {
                 ApplicationsView(model: model)
             }
+        }
+    }
+}
+
+/// 侧栏和应用列表共用固定操作，始终保留中文辅助功能标签。
+struct PinAppButton: View {
+    let model: BrowserModel
+    let app: DeviceApp
+
+    var body: some View {
+        let pinned = model.pinnedIDs.contains(app.id)
+        Button(pinned ? "取消固定" : "固定到顶部", systemImage: pinned ? "pin.slash" : "pin") {
+            model.togglePin(app)
         }
     }
 }

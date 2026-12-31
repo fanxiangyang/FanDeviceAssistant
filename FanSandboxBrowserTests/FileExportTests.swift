@@ -29,7 +29,7 @@ final class FileExportTests: XCTestCase {
             case "/数据/empty": return []
             default: XCTFail("访问了未选目录"); return []
             }
-        } download: { _, url in
+        } download: { _, url, _ in
             try Data([2]).write(to: url, options: .withoutOverwriting)
         }
 
@@ -49,7 +49,7 @@ final class FileExportTests: XCTestCase {
         for entry in invalid {
             XCTAssertThrowsError(try FileExport.save([entry], to: output, list: { _ in
                 [self.item("/other/file")]
-            }, download: { _, _ in XCTFail("不应下载") }))
+            }, download: { _, _, _ in XCTFail("不应下载") }))
         }
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: output.path), [])
     }
@@ -59,11 +59,89 @@ final class FileExportTests: XCTestCase {
         let output = try destination()
         for error: Error in [CancellationError(), CocoaError(.fileReadUnknown)] {
             XCTAssertThrowsError(try FileExport.save([item("a"), item("b")], to: output, list: { _ in [] }) {
-                entry, url in
+                entry, url, _ in
                 try Data([1]).write(to: url)
                 if entry.name == "b" { throw error }
             })
             XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: output.path), [])
         }
+    }
+
+    /// 所选子树只列一次，进度按文件内容累计，目录和文件在移动后仍保留各自的修改时间。
+    func testBatchProgressAndModificationDates() throws {
+        let output = try destination()
+        let folder = DeviceFile(path: "/A", kind: .folder, size: 4096, modified: Date(timeIntervalSince1970: 1_700_000_000))
+        let child = DeviceFile(path: "/A/log", kind: .file, size: 3, modified: Date(timeIntervalSince1970: 1_700_000_010))
+        let other = DeviceFile(path: "/B", kind: .file, size: 2, modified: nil)
+        var reads: [String] = []
+        var events: [ExportProgress] = []
+        let saved = try FileExport.save([folder, other], to: output, progress: { events.append($0) }) { path in
+            reads.append(path)
+            return [child]
+        } download: { file, url, didWrite in
+            let size = try XCTUnwrap(file.size)
+            try Data(count: Int(size)).write(to: url)
+            didWrite(1)
+            didWrite(size - 1)
+        }
+
+        XCTAssertEqual(reads, [folder.path])
+        XCTAssertNil(events.first?.total)
+        XCTAssertTrue(events.contains { $0.bytes == 0 && $0.total == 5 })
+        XCTAssertEqual(events.last?.bytes, 5)
+        XCTAssertEqual(events.last?.total, 5)
+        XCTAssertTrue(events.allSatisfy { $0.bytesPerSecond.isFinite && $0.bytesPerSecond >= 0 })
+        let directory = try XCTUnwrap(saved.first)
+        let file = directory.appending(component: child.name)
+        XCTAssertEqual(try directory.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, folder.modified)
+        XCTAssertEqual(try file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, child.modified)
+    }
+
+    /// 即使字节已经全部写入，传输结束前的校验失败也不能报告交付完成。
+    func testWriteFailureDoesNotReportCompletion() throws {
+        let output = try destination()
+        let file = DeviceFile(path: "/log", kind: .file, size: 2, modified: nil)
+        var events: [ExportProgress] = []
+        XCTAssertThrowsError(try FileExport.save([file], to: output, progress: { events.append($0) }, list: { _ in [] }) {
+            _, url, didWrite in
+            try Data([1, 2]).write(to: url)
+            didWrite(2)
+            throw CocoaError(.fileReadUnknown)
+        })
+        XCTAssertEqual(events.first?.total, 2)
+        XCTAssertFalse(events.contains { $0.bytes == 2 })
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: output.path), [])
+    }
+
+    /// 拖放按接收方指定的名称交付。再次写入同一路径不能覆盖或产生编号副本。
+    func testPromisedURLIsExactAndExclusive() throws {
+        let output = try destination()
+        let promised = output.appending(component: "指定名称.txt")
+        func save(_ byte: UInt8) throws -> [URL] {
+            try FileExport.save([item("/source")], to: output, promisedURL: promised, list: { _ in [] }) {
+                _, url, _ in try Data([byte]).write(to: url)
+            }
+        }
+        XCTAssertEqual(try save(1), [promised])
+        XCTAssertThrowsError(try save(2)) { error in
+            XCTAssertEqual((error as? CocoaError)?.code, .fileWriteFileExists)
+        }
+        XCTAssertEqual(try Data(contentsOf: promised), Data([1]))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: output.path), [promised.lastPathComponent])
+    }
+
+    /// 接收方给出的 URL 越过目标目录或对应多个项目时，在读取设备前拒绝。
+    func testPromisedURLRequiresOneItemInDestination() throws {
+        let output = try destination()
+        let other = try destination()
+        let file = item("/source")
+        let requests = [([file], other.appending(component: "file")), ([file, item("/another")], output.appending(component: "file"))]
+        for (entries, url) in requests {
+            XCTAssertThrowsError(try FileExport.save(entries, to: output, promisedURL: url, list: { _ in [] }) {
+                _, _, _ in XCTFail("目标不符合拖放约定时不应读取文件")
+            })
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: output.path), [])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: other.path), [])
     }
 }

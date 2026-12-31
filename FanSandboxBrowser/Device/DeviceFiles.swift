@@ -61,8 +61,8 @@ nonisolated final class DeviceFiles {
         }
     }
 
-    /// 只列出当前层级。目录名来自设备，不能包含路径分隔符。
-    func list(_ path: String, browsing: Bool = false) throws -> [DeviceFile] {
+    /// 浏览时先交付首屏，再逐批交付新增行；导出和删除仍只使用完整结果。
+    func list(_ path: String, browsing: Bool = false, batch: ([DeviceFile]) -> Void = { _ in }) throws -> [DeviceFile] {
         try validateDirectory(path)
         let open = try MobileDevice.function("AFCDirectoryOpen", Open.self)
         let read = try MobileDevice.function("AFCDirectoryRead", (@convention(c) (Handle, Handle, TextOutput) -> Int32).self)
@@ -74,6 +74,8 @@ nonisolated final class DeviceFiles {
         }
         defer { _ = close(connection, directory) }
         var entries: [DeviceFile] = []
+        var sent = 0
+        var lastDelivery = ContinuousClock.now
         while true {
             try Task.checkCancellation()
             var pointer: UnsafePointer<CChar>?
@@ -89,6 +91,13 @@ nonisolated final class DeviceFiles {
             } catch let error as CocoaError where browsing && error.code == .fileNoSuchFile {
                 // 目录枚举后临时文件可能已被应用清理。仅交互浏览忽略此情况，导出必须完整。
                 continue
+            }
+            // 慢连接按时间交付，快连接逐步放大批次，避免每读一个属性就重绘表格。
+            if browsing && (entries.count - sent >= (sent == 0 ? 32 : 256)
+                            || lastDelivery.duration(to: .now) >= .milliseconds(150)) {
+                batch(Array(entries[sent...]))
+                sent = entries.count
+                lastDelivery = .now
             }
         }
         return entries
@@ -128,7 +137,7 @@ nonisolated final class DeviceFiles {
     }
 
     /// 以只读模式分块传输，保持内存占用稳定。长度不符时丢弃临时文件。
-    func download(_ item: DeviceFile, to url: URL) throws {
+    func download(_ item: DeviceFile, to url: URL, didWrite: (Int64) -> Void) throws {
         guard source.contains(item.path), item.kind == .file else { throw BrowserError("请选择普通文件。") }
         try validateDirectory((item.path as NSString).deletingLastPathComponent)
         let current = try metadata(item.path)
@@ -154,6 +163,7 @@ nonisolated final class DeviceFiles {
             }
             try output.write(contentsOf: buffer.prefix(count))
             remaining -= Int64(count)
+            didWrite(Int64(count))
         }
         // 传输过程中日志可能被追加或轮换，不能把旧长度的片段作为完整文件交付。
         guard try metadata(item.path) == current else {
