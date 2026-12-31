@@ -1,0 +1,32 @@
+.vscode/
+.DS_Store
+.swiftpm/*
+!.swiftpm/configuration/
+.swiftpm/configuration/*
+!.swiftpm/configuration/mirrors.json
+
+.build/
+build/
+.spm-cache/
+.xcode-derived/
+DerivedData/
+.comate/
+.lingma/
+Pods/
+
+# 保留工程共享 Scheme，忽略个人布局、断点和选择状态。
+**/*.xcodeproj/xcuserdata/
+**/*.xcworkspace/xcshareddata/
+**/*.xcworkspace/xcuserdata/
+**/.swiftpm/xcode/xcuserdata/
+
+# 本机工具配置不共享，团队技能仍可随仓库管理。
+.claude/*
+!.claude/skills/
+.trae/
+
+# 本地调试导出物可能包含设备与应用数据。
+*.xcresult/
+*.xcappdata/
+*.ips
+*.crash

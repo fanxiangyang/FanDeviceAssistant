@@ -1,0 +1,170 @@
+import Foundation
+
+/// 仅在一次受信任的设备服务调用期间有效，不能跨任务保存 AFC 句柄。
+nonisolated struct DeviceFiles {
+    typealias Handle = MobileDevice.Handle
+    typealias Open = @convention(c) (Handle, UnsafePointer<CChar>, MobileDevice.Output) -> Int32
+    typealias TextOutput = UnsafeMutablePointer<UnsafePointer<CChar>?>
+
+    private let connection: Handle
+    private let source: FileSource
+
+    /// 应用由 House Arrest 授权，崩溃日志由系统提供独立只读入口。
+    static func open<T>(on device: MobileDevice, source: FileSource, _ body: (DeviceFiles) throws -> T) throws -> T {
+        let name = source == .crashes ? "com.apple.crashreportcopymobile" : "com.apple.mobile.house_arrest"
+        return try device.withService(name) { service in
+            if case .application(let app) = source {
+                guard app.access != .restricted else { throw BrowserError("此应用未开放文件访问。") }
+                let command = app.access == .container ? "VendContainer" : "VendDocuments"
+                let result = try device.request(["Command": command, "Identifier": app.id], on: service)
+                guard result["Status"] as? String == "Complete", result["Error"] == nil else {
+                    throw BrowserError("设备拒绝访问“\(app.name)”。请确认应用为开发版或已启用文件共享。")
+                }
+            }
+            let socket = try MobileDevice.function("AMDServiceConnectionGetSocket", MobileDevice.Action.self)(service)
+            let context = try MobileDevice.function("AMDServiceConnectionGetSecureIOContext", (@convention(c) (Handle) -> Handle?).self)(service)
+            let start = try MobileDevice.function("AFCConnectionOpen", (@convention(c) (Int32, UInt32, MobileDevice.Output) -> Int32).self)
+            let stop = try MobileDevice.function("AFCConnectionClose", MobileDevice.Action.self)
+            // AFC 负责关闭自己的描述符，原始 socket 和安全上下文仍归系统服务所有。
+            let fd = dup(socket)
+            guard fd >= 0 else { throw BrowserError("设备文件连接已断开。") }
+            var result: Handle?
+            guard start(fd, 30, &result) == 0, let afc = result else {
+                close(fd)
+                throw BrowserError("无法打开设备文件连接。")
+            }
+            defer { _ = stop(afc) }
+            if let context {
+                let ownership = try MobileDevice.function("AFCConnectionSetDisposeSecureContextOnInvalidate", (@convention(c) (Handle, Bool) -> Void).self)
+                try MobileDevice.function("AFCConnectionSetSecureContext", (@convention(c) (Handle, Handle) -> Void).self)(afc, context)
+                ownership(afc, false)
+            }
+            return try body(DeviceFiles(connection: afc, source: source))
+        }
+    }
+
+    /// 在新的文件会话中重新检查各级目录，避免沿着已被替换的链接进入其他路径。
+    private func validateDirectory(_ path: String) throws {
+        guard source.contains(path) else { throw BrowserError("目录超出可访问范围。") }
+        var parent = ""
+        for segment in path.split(separator: "/") {
+            parent += "/" + segment
+            guard try metadata(parent).isFolder else { throw BrowserError("目录已更改，请返回上级并刷新。") }
+        }
+    }
+
+    /// 只列出当前层级。目录名来自设备，不能包含路径分隔符。
+    func list(_ path: String, browsing: Bool = false) throws -> [DeviceFile] {
+        try validateDirectory(path)
+        let open = try MobileDevice.function("AFCDirectoryOpen", Open.self)
+        let read = try MobileDevice.function("AFCDirectoryRead", (@convention(c) (Handle, Handle, TextOutput) -> Int32).self)
+        let close = try MobileDevice.function("AFCDirectoryClose", (@convention(c) (Handle, Handle) -> Int32).self)
+        var result: Handle?
+        let status = open(connection, path, &result)
+        guard status == 0, let directory = result else {
+            throw BrowserError("无法打开目录，请检查设备连接与访问权限（\(status)）。")
+        }
+        defer { _ = close(connection, directory) }
+        var entries: [DeviceFile] = []
+        while true {
+            try Task.checkCancellation()
+            var pointer: UnsafePointer<CChar>?
+            guard read(connection, directory, &pointer) == 0 else { throw BrowserError("读取目录时连接中断。") }
+            guard let pointer else { break }
+            guard let name = String(validatingCString: pointer), !name.contains("/"), !name.isEmpty else {
+                throw BrowserError("无法识别设备返回的文件名。")
+            }
+            if [".", "..", ".com.apple.mobile_container_manager.metadata.plist"].contains(name) { continue }
+            let entry = (path == "/" ? "" : path) + "/" + name
+            do {
+                entries.append(try metadata(entry))
+            } catch let error as CocoaError where browsing && error.code == .fileNoSuchFile {
+                // 目录枚举后临时文件可能已被应用清理。仅交互浏览忽略此情况，导出必须完整。
+                continue
+            }
+        }
+        return entries
+    }
+
+    /// AFC 的修改日期为 Unix 纳秒，目录的 st_size 并非目录内容大小。
+    private func metadata(_ path: String) throws -> DeviceFile {
+        let open = try MobileDevice.function("AFCFileInfoOpen", Open.self)
+        let read = try MobileDevice.function("AFCKeyValueRead", (@convention(c) (Handle, TextOutput, TextOutput) -> Int32).self)
+        let close = try MobileDevice.function("AFCKeyValueClose", MobileDevice.Action.self)
+        var result: Handle?
+        let status = open(connection, path, &result)
+        if status == 8 { throw CocoaError(.fileNoSuchFile) }
+        guard status == 0, let info = result else {
+            throw BrowserError("无法读取文件属性，文件可能已移动。请刷新后重试。")
+        }
+        defer { _ = close(info) }
+        var kind = DeviceFile.Kind.link
+        var size: Int64?
+        var modified: Date?
+        while true {
+            var key: UnsafePointer<CChar>?
+            var value: UnsafePointer<CChar>?
+            guard read(info, &key, &value) == 0 else { throw BrowserError("文件属性读取失败。") }
+            guard let key, let value else { break }
+            let text = String(cString: value)
+            switch String(cString: key) {
+            case "st_ifmt":
+                if text == "S_IFDIR" { kind = .folder }
+                if text == "S_IFREG" { kind = .file }
+            case "st_size": size = Int64(text)
+            case "st_mtime": modified = Double(text).map { Date(timeIntervalSince1970: $0 / 1_000_000_000) }
+            default: break
+            }
+        }
+        return DeviceFile(path: path, kind: kind, size: kind == .file ? size : nil, modified: modified)
+    }
+
+    /// 以只读模式分块传输，保持内存占用稳定。长度不符时丢弃临时文件。
+    func download(_ item: DeviceFile, to url: URL) throws {
+        guard source.contains(item.path), item.kind == .file else { throw BrowserError("请选择普通文件。") }
+        try validateDirectory((item.path as NSString).deletingLastPathComponent)
+        let current = try metadata(item.path)
+        guard current == item, let size = current.size, size >= 0 else { throw BrowserError("文件已变更，请刷新。") }
+        let open = try MobileDevice.function("AFCFileRefOpen", (@convention(c) (Handle, UnsafePointer<CChar>, UInt64, UnsafeMutablePointer<UInt64>) -> Int32).self)
+        let read = try MobileDevice.function("AFCFileRefRead", (@convention(c) (Handle, UInt64, Handle, UnsafeMutablePointer<Int>) -> Int32).self)
+        let close = try MobileDevice.function("AFCFileRefClose", (@convention(c) (Handle, UInt64) -> Int32).self)
+        var file: UInt64 = 0
+        guard open(connection, item.path, 1, &file) == 0 else { throw BrowserError("设备拒绝打开“\(item.name)”。") }
+        defer { _ = close(connection, file) }
+        try Data().write(to: url, options: .withoutOverwriting)
+        let output = try FileHandle(forWritingTo: url)
+        defer { try? output.close() }
+        var buffer = Data(count: 256 * 1024)
+        var remaining = size
+        while remaining > 0 {
+            try Task.checkCancellation()
+            let requested = min(buffer.count, Int(remaining))
+            var count = requested
+            let status = buffer.withUnsafeMutableBytes { read(connection, file, $0.baseAddress!, &count) }
+            guard status == 0, count > 0, count <= requested else {
+                throw BrowserError("“\(item.name)”传输中断，请刷新后重试（\(status)）。")
+            }
+            try output.write(contentsOf: buffer.prefix(count))
+            remaining -= Int64(count)
+        }
+        // 传输过程中日志可能被追加或轮换，不能把旧长度的片段作为完整文件交付。
+        guard try metadata(item.path) == current else {
+            throw BrowserError("“\(item.name)”在传输中发生变化，请刷新后重试。")
+        }
+        try output.synchronize()
+    }
+
+    /// 每次只删除确认过的单项。禁止递归删除，即使确认后目录内又出现文件也交给设备拒绝。
+    func delete(_ entry: DeviceFile) throws {
+        guard source.canDelete(entry) else { throw BrowserError("此项目受保护，无法删除。") }
+        try validateDirectory((entry.path as NSString).deletingLastPathComponent)
+        guard try metadata(entry.path) == entry else { throw BrowserError("项目已更改，请刷新后重新确认。") }
+        if entry.isFolder, try !list(entry.path).isEmpty {
+            throw BrowserError("只允许删除空文件夹。")
+        }
+        try Task.checkCancellation()
+        let remove = try MobileDevice.function("AFCRemovePath", (@convention(c) (Handle, UnsafePointer<CChar>) -> Int32).self)
+        let status = remove(connection, entry.path)
+        guard status == 0 else { throw BrowserError("设备拒绝删除，请检查权限或文件夹是否为空（\(status)）。") }
+    }
+}

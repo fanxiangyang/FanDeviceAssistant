@@ -1,43 +1,27 @@
-//
-//  FanSandboxBrowserUITests.swift
-//  FanSandboxBrowserUITests
-//
-//  Created by fanxiangyang on 2026/12/31.
-//
-
 import XCTest
 
+/// 实际启动原生窗口，仅检查只读导航，允许机器没有连接设备。
 final class FanSandboxBrowserUITests: XCTestCase {
-
-    override func setUpWithError() throws {
-        // Put setup code here. This method is called before the invocation of each test method in the class.
-
-        // In UI tests it is usually best to stop immediately when a failure occurs.
-        continueAfterFailure = false
-
-        // In UI tests it’s important to set the initial state - such as interface orientation - required for your tests before they run. The setUp method is a good place to do this.
-    }
-
-    override func tearDownWithError() throws {
-        // Put teardown code here. This method is called after the invocation of each test method in the class.
-    }
-
+    /// 连接成功时通过快捷键切换应用与概览，无设备时检查引导和刷新入口。
     @MainActor
-    func testExample() throws {
-        // UI tests must launch the application that they test.
+    func testBrowserWindow() throws {
         let app = XCUIApplication()
         app.launch()
-
-        // Use XCTAssert and related functions to verify your tests produce the correct results.
-        // XCUIAutomation Documentation
-        // https://developer.apple.com/documentation/xcuiautomation
-    }
-
-    @MainActor
-    func testLaunchPerformance() throws {
-        // This measures how long it takes to launch your application.
-        measure(metrics: [XCTApplicationLaunchMetric()]) {
-            XCUIApplication().launch()
+        let window = app.windows.firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout: 8))
+        XCTAssertTrue(window.buttons["刷新"].waitForExistence(timeout: 5))
+        let ready = NSPredicate(format: "label == %@ OR label == %@ OR label == %@ OR value == %@ OR value == %@ OR value == %@",
+                                "设备详情", "连接 iPhone 或 iPad", "无法连接设备",
+                                "设备详情", "连接 iPhone 或 iPad", "无法连接设备")
+        XCTAssertTrue(window.staticTexts.matching(ready).firstMatch.waitForExistence(timeout: 20))
+        if window.staticTexts["设备详情"].exists {
+            window.typeKey("2", modifierFlags: .command)
+            XCTAssertTrue(window.searchFields.firstMatch.waitForExistence(timeout: 5))
+            window.typeKey("3", modifierFlags: .command)
+            XCTAssertTrue(window.buttons["导出"].waitForExistence(timeout: 5))
+            XCTAssertFalse(window.buttons["删除"].exists)
+            window.typeKey("1", modifierFlags: .command)
+            XCTAssertTrue(window.staticTexts["设备详情"].waitForExistence(timeout: 5))
         }
     }
 }

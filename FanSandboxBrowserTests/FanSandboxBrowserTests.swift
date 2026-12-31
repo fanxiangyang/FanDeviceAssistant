@@ -1,38 +1,70 @@
-//
-//  FanSandboxBrowserTests.swift
-//  FanSandboxBrowserTests
-//
-//  Created by fanxiangyang on 2026/12/31.
-//
-
-import XCTest
+import Foundation
+import Testing
 @testable import FanSandboxBrowser
 
-final class FanSandboxBrowserTests: XCTestCase {
-
-    override func setUpWithError() throws {
-        // Put setup code here. This method is called before the invocation of each test method in the class.
+/// 所有用例使用合成属性，覆盖权限推断、路径边界与删除保护，不连接或修改设备。
+struct FanSandboxBrowserTests {
+    /// 仅保留用户应用，缺少可验证授权的应用默认受限。
+    @Test func applicationAccess() throws {
+        let id = "example.test"
+        #expect(DeviceApp(id: id, attributes: ["ApplicationType": "System"]) == nil)
+        var attributes: [String: Any] = ["ApplicationType": "User"]
+        #expect(DeviceApp(id: id, attributes: attributes)?.access == .restricted)
+        attributes["SignerIdentity"] = "Apple Development: Example"
+        #expect(DeviceApp(id: id, attributes: attributes)?.access == .container)
+        attributes["Entitlements"] = ["get-task-allow": false]
+        #expect(DeviceApp(id: id, attributes: attributes)?.access == .restricted)
+        attributes["UIFileSharingEnabled"] = true
+        #expect(DeviceApp(id: id, attributes: attributes)?.access == .documents)
+        attributes["Entitlements"] = ["get-task-allow": true]
+        #expect(DeviceApp(id: id, attributes: attributes)?.access == .container)
     }
 
-    override func tearDownWithError() throws {
-        // Put teardown code here. This method is called after the invocation of each test method in the class.
-    }
-
-    func testExample() throws {
-        // This is an example of a functional test case.
-        // Use XCTAssert and related functions to verify your tests produce the correct results.
-        // Any test you write for XCTest can be annotated as throws and async.
-        // Mark your test throws to produce an unexpected failure when your test encounters an uncaught error.
-        // Mark your test async to allow awaiting for asynchronous code to complete. Check the results with assertions afterwards.
-        // XCTest Documentation
-        // https://developer.apple.com/documentation/xctest
-    }
-
-    func testPerformanceExample() throws {
-        // This is an example of a performance test case.
-        self.measure {
-            // Put the code you want to measure the time of here.
+    /// 共享访问不能通过相同路径前缀、相对目录或 C 字符串截断扩大范围。
+    @Test func sharedPaths() throws {
+        let app = try #require(DeviceApp(id: "example.shared", attributes: [
+            "ApplicationType": "User", "UIFileSharingEnabled": true
+        ]))
+        let source = FileSource.application(app)
+        #expect(source.root == "/Documents")
+        #expect(source.contains("/Documents/普通 文件.txt"))
+        for path in ["", "/", "/Library", "/Documents2", "Documents/a", "/Documents/..",
+                     "/Documents/./a", "/Documents//b", "/Documents/a\0b", "/Documents/"] {
+            #expect(!source.contains(path))
         }
     }
 
+    /// 删除必须属于某个受支持的应用，且不能选中系统目录、链接或日志文件。
+    @Test func deletionBoundaries() throws {
+        let container = try #require(DeviceApp(id: "example.dev", attributes: [
+            "ApplicationType": "User", "Entitlements": ["get-task-allow": true]
+        ]))
+        let shared = try #require(DeviceApp(id: "example.shared", attributes: [
+            "ApplicationType": "User", "UIFileSharingEnabled": true
+        ]))
+        let restricted = try #require(DeviceApp(id: "example.restricted", attributes: ["ApplicationType": "User"]))
+        let source = FileSource.application(container)
+        for path in ["/", "/Documents", "/tmp", "/SystemData", "/Library", "/../outside"] {
+            #expect(!source.canDelete(DeviceFile(path: path, kind: .folder, size: nil, modified: nil)))
+        }
+        let regular = DeviceFile(path: "/Library/file.txt", kind: .file, size: 17, modified: nil)
+        #expect(source.canDelete(regular))
+        #expect(!source.canDelete(DeviceFile(path: "/tmp/link", kind: .link, size: nil, modified: nil)))
+        #expect(!FileSource.application(shared).canDelete(regular))
+        #expect(!FileSource.application(restricted).canDelete(regular))
+        #expect(!FileSource.crashes.canDelete(regular))
+    }
+
+    /// 对不一致的存储读数隐藏进度，避免显示负容量或越界比例。
+    @Test func storageLimits() {
+        func used(capacity: Int64?, available: Int64?) -> Int64? {
+            DeviceInfo(name: "Example", model: "iPad", productType: nil, version: nil, build: nil,
+                       serial: nil, modelNumber: nil, architecture: nil, battery: nil, charging: false,
+                       capacity: capacity, available: available).used
+        }
+        #expect(used(capacity: nil, available: 50) == nil)
+        #expect(used(capacity: 128, available: 129) == nil)
+        #expect(used(capacity: 128, available: 0) == 128)
+        #expect(used(capacity: 128, available: 50) == 78)
+    }
 }
