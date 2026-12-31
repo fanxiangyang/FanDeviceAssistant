@@ -2,8 +2,21 @@ import Foundation
 import Testing
 @testable import FanSandboxBrowser
 
-/// 所有用例使用合成属性，覆盖权限推断、路径边界与删除保护，不连接或修改设备。
+/// 使用本地应用资源和合成属性，不连接或修改设备。
 struct FanSandboxBrowserTests {
+    /// 访达按原始包名识别应用，菜单和窗口应使用同一份本地化名称。
+    @Test func localizedAppNames() {
+        let bundle = Bundle.main
+        #expect(bundle.infoDictionary?["CFBundleDisplayName"] as? String == bundle.bundleURL.deletingPathExtension().lastPathComponent)
+        for (language, name) in [("zh-Hans", "超凡设备助手"), ("zh-Hant", "超凡设备助手"), ("en", "FanDevice")] {
+            for key in ["CFBundleDisplayName", "CFBundleName"] {
+                let actual = bundle.localizedString(forKey: key, value: nil, table: "InfoPlist",
+                                                    localizations: [Locale.Language(identifier: language)])
+                #expect(actual == name)
+            }
+        }
+    }
+
     /// 仅保留用户应用，缺少可验证授权的应用默认受限。
     @Test func applicationAccess() throws {
         let id = "example.test"

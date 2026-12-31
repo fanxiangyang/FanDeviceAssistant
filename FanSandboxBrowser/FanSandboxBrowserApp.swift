@@ -3,10 +3,13 @@ import SwiftUI
 /// 单窗口设备工具，共享一个设备会话调度器，避免重复建立连接。
 @main
 struct FanSandboxBrowserApp: App {
+    /// 与访达和应用菜单共用 InfoPlist 的本地化名称，避免默认窗口标题随改名失效。
+    static let displayName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "FanDevice"
+
     @State private var model = BrowserModel()
 
     var body: some Scene {
-        Window("沙盒浏览器", id: "browser") {
+        Window(Self.displayName, id: "browser") {
             ContentView(model: model)
                 .frame(minWidth: 840, minHeight: 555)
         }
