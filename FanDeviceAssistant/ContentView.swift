@@ -70,7 +70,7 @@ struct ContentView: View {
     }
 
     private var title: String {
-        guard model.selected != nil else { return FanSandboxBrowserApp.displayName }
+        guard model.selected != nil else { return FanDeviceAssistantApp.displayName }
         switch model.page {
         case .overview: return "设备概览"
         case .applications: return "应用管理"

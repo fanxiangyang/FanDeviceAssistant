@@ -1,7 +1,7 @@
 import XCTest
 
 /// 实际启动原生窗口，仅检查只读导航，允许机器没有连接设备。
-final class FanSandboxBrowserUITests: XCTestCase {
+final class FanDeviceAssistantUITests: XCTestCase {
     /// 不依赖设备连接。连续打开只应有一个关于窗口，关闭后仍可从菜单再次打开。
     @MainActor
     func testAboutWindow() {
@@ -15,8 +15,8 @@ final class FanSandboxBrowserUITests: XCTestCase {
         XCTAssertFalse(about.exists)
 
         func openAbout() {
-            app.menuBars.menuBarItems["超凡设备助手"].click()
-            app.menuItems["关于超凡设备助手"].click()
+            // 由 XCTest 沿菜单层级展开并点击，避免分两次操作时菜单提前收起。
+            app.menuBars.menuBarItems["超凡设备助手"].menuItems["关于超凡设备助手"].click()
             XCTAssertTrue(about.waitForExistence(timeout: 5))
         }
         openAbout()

@@ -29,7 +29,7 @@ nonisolated enum FileExport {
         guard !entries.isEmpty else { return [] }
         try Task.checkCancellation()
         let manager = FileManager.default
-        let staging = directory.appending(component: ".FanSandboxBrowser-\(UUID())")
+        let staging = directory.appending(component: ".FanDeviceAssistant-\(UUID())")
         try manager.createDirectory(at: staging, withIntermediateDirectories: false,
                                     attributes: [.posixPermissions: 0o700])
         defer { try? manager.removeItem(at: staging) }

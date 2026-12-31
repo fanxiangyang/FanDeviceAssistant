@@ -1,5 +1,5 @@
 import XCTest
-@testable import FanSandboxBrowser
+@testable import FanDeviceAssistant
 
 /// 使用系统 zip 构造临时测试包，不读取真实应用或连接设备。
 final class IPAPackageTests: XCTestCase {

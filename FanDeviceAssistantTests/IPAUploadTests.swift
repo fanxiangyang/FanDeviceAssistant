@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import FanSandboxBrowser
+@testable import FanDeviceAssistant
 
 /// 只使用本地合成字节和设备属性，不连接手机或向安装服务提交命令。
 struct IPAUploadTests {

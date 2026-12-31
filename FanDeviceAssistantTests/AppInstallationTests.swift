@@ -1,6 +1,6 @@
 import AppKit
 import Testing
-@testable import FanSandboxBrowser
+@testable import FanDeviceAssistant
 
 /// 安装服务应按单个包名严格核对，所有回包和应用均为合成数据。
 struct AppInstallationTests {

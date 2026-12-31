@@ -3,7 +3,7 @@ import SwiftUI
 
 /// 关于窗口只读取本地应用信息，打开时不查询设备或访问网络。
 struct AboutView: View {
-    static let title = "关于" + FanSandboxBrowserApp.displayName
+    static let title = "关于" + FanDeviceAssistantApp.displayName
 
     private let homepage = "github.com/fanxiangyang"
     private let feedback = "https://github.com/fanxiangyang/FanDeviceAssistant/issues"
@@ -15,7 +15,7 @@ struct AboutView: View {
                     .resizable().interpolation(.high)
                     .frame(width: 88, height: 88)
                     .accessibilityHidden(true)
-                Text(FanSandboxBrowserApp.displayName)
+                Text(FanDeviceAssistantApp.displayName)
                     .font(.title.weight(.semibold))
                 Text("管理 iPhone 和 iPad 上的应用与文件")
                     .font(.callout).foregroundStyle(.secondary)

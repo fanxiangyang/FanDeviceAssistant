@@ -2,7 +2,7 @@ import AppKit
 import Synchronization
 import Testing
 import UniformTypeIdentifiers
-@testable import FanSandboxBrowser
+@testable import FanDeviceAssistant
 
 /// 验证在不同连接间切换与拖放请求的边界，不需要访达窗口或真机。
 @MainActor

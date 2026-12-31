@@ -2,7 +2,7 @@ import SwiftUI
 
 /// 设备会话只由主窗口管理，关于窗口独立展示本地应用信息。
 @main
-struct FanSandboxBrowserApp: App {
+struct FanDeviceAssistantApp: App {
     /// 与访达和应用菜单共用 InfoPlist 的本地化名称，避免默认窗口标题随改名失效。
     static let displayName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "FanDevice"
 

@@ -1,5 +1,5 @@
 import XCTest
-@testable import FanSandboxBrowser
+@testable import FanDeviceAssistant
 
 /// 只使用临时目录和构造的设备条目，覆盖传输错误与本地文件保护。
 final class FileExportTests: XCTestCase {

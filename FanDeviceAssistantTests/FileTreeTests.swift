@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import FanSandboxBrowser
+@testable import FanDeviceAssistant
 
 /// 通过合成目录树验证展开与缓存，不依赖设备连接。
 @MainActor

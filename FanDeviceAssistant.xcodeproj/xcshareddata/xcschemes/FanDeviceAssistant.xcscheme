@@ -16,8 +16,8 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "66F385D230E613B600A17DB2"
-               BuildableName = "FanSandboxBrowser.app"
-               ReferencedContainer = "container:FanSandboxBrowser.xcodeproj">
+               BuildableName = "FanDeviceAssistant.app"
+               ReferencedContainer = "container:FanDeviceAssistant.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
       </BuildActionEntries>
@@ -34,8 +34,8 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "66F385DF30E613B800A17DB2"
-               BuildableName = "FanSandboxBrowserTests.xctest"
-               ReferencedContainer = "container:FanSandboxBrowser.xcodeproj">
+               BuildableName = "FanDeviceAssistantTests.xctest"
+               ReferencedContainer = "container:FanDeviceAssistant.xcodeproj">
             </BuildableReference>
          </TestableReference>
          <TestableReference
@@ -43,8 +43,8 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "66F385E930E613B800A17DB2"
-               BuildableName = "FanSandboxBrowserUITests.xctest"
-               ReferencedContainer = "container:FanSandboxBrowser.xcodeproj">
+               BuildableName = "FanDeviceAssistantUITests.xctest"
+               ReferencedContainer = "container:FanDeviceAssistant.xcodeproj">
             </BuildableReference>
          </TestableReference>
       </Testables>
@@ -65,8 +65,8 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "66F385D230E613B600A17DB2"
-            BuildableName = "FanSandboxBrowser.app"
-            ReferencedContainer = "container:FanSandboxBrowser.xcodeproj">
+            BuildableName = "FanDeviceAssistant.app"
+            ReferencedContainer = "container:FanDeviceAssistant.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </LaunchAction>
@@ -81,8 +81,8 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "66F385D230E613B600A17DB2"
-            BuildableName = "FanSandboxBrowser.app"
-            ReferencedContainer = "container:FanSandboxBrowser.xcodeproj">
+            BuildableName = "FanDeviceAssistant.app"
+            ReferencedContainer = "container:FanDeviceAssistant.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </ProfileAction>

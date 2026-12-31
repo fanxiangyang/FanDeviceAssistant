@@ -34,7 +34,7 @@ nonisolated final class IPAPackage: Sendable {
             throw BrowserError("请选择本机的 IPA 文件。")
         }
         let manager = FileManager.default
-        let folder = manager.temporaryDirectory.appending(component: "FanSandboxBrowser-\(UUID())")
+        let folder = manager.temporaryDirectory.appending(component: "FanDeviceAssistant-\(UUID())")
         try manager.createDirectory(at: folder, withIntermediateDirectories: false,
                                     attributes: [.posixPermissions: 0o700])
         let copy = folder.appending(component: "Package.ipa")

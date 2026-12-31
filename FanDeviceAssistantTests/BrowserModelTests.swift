@@ -1,6 +1,6 @@
 import AppKit
 import Testing
-@testable import FanSandboxBrowser
+@testable import FanDeviceAssistant
 
 /// 用临时偏好和合成应用验证本机固定顺序与图标请求范围，不建立设备会话。
 @MainActor

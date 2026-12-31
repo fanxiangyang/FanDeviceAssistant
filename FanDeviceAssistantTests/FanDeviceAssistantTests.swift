@@ -1,9 +1,9 @@
 import Foundation
 import Testing
-@testable import FanSandboxBrowser
+@testable import FanDeviceAssistant
 
 /// 使用本地应用资源和合成属性，不连接或修改设备。
-struct FanSandboxBrowserTests {
+struct FanDeviceAssistantTests {
     /// 访达按原始包名识别应用，菜单和窗口应使用同一份本地化名称。
     @Test func localizedAppNames() {
         let bundle = Bundle.main

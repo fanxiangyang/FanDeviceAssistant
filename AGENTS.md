@@ -1,4 +1,4 @@
-# FanSandboxBrowser 项目协作规范
+# FanDeviceAssistant 项目协作规范
 
 - 使用中文沟通。开始前阅读仓库的《开发说明.md》，先核对当前实现与验证边界。
 - 最低 macOS 26，使用 Swift 6、SwiftUI 和 Observation，保持工具轻量。设备通信和文件读写放在主线程外，按需加载目录，不预扫描整个沙盒。
