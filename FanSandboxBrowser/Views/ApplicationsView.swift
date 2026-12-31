@@ -1,11 +1,17 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// 支持按应用名称或包名定位，区分完整容器、仅共享文档和无文件权限的应用。
 struct ApplicationsView: View {
     let model: BrowserModel
+    let link: DeviceLink
     @State private var query = ""
     @State private var availableOnly = true
     @State private var selection: String?
+    @State private var choosingIPA = false
+    @State private var targeted = false
+    @State private var request: AppRequest?
+    @State private var inputError: String?
     private static let nameOrder = [KeyPathComparator(\DeviceApp.name, comparator: .localizedStandard)]
     @State private var order = nameOrder
 
@@ -22,6 +28,7 @@ struct ApplicationsView: View {
 
     var body: some View {
         let apps = self.apps
+        let canManage = model.canManageApps(on: link)
         VStack(spacing: 0) {
             HStack {
                 Picker("应用范围", selection: $availableOnly) {
@@ -35,6 +42,17 @@ struct ApplicationsView: View {
                         .font(.callout).foregroundStyle(.orange).help(error)
                 }
                 if model.loadingApps { ProgressView().controlSize(.small) }
+                Button { choosingIPA = true } label: {
+                    Label("安装 IPA…", systemImage: "arrow.down.app")
+                        .font(.body.weight(.medium))
+                        .padding(.horizontal, 4).padding(.vertical, 2)
+                }
+                .buttonStyle(.glassProminent)
+                .buttonBorderShape(.capsule)
+                .tint(.accentColor)
+                .fixedSize()
+                .disabled(!canManage)
+                .help("选择 IPA 文件，或直接从访达拖入应用列表")
             }
             .padding(.horizontal, 18).padding(.vertical, 12)
             Table(apps, selection: $selection, sortOrder: $order) {
@@ -92,6 +110,11 @@ struct ApplicationsView: View {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(app.id, forType: .string)
                     }
+                    Divider()
+                    Button("卸载应用…", systemImage: "trash", role: .destructive) {
+                        present(.uninstall(app))
+                    }
+                    .disabled(!canManage)
                 }
             } primaryAction: { ids in
                 if let app = apps.first(where: { ids.contains($0.id) }) { open(app) }
@@ -109,13 +132,56 @@ struct ApplicationsView: View {
                 }
             }
             Divider()
-            Text("共享文档仅开放 Documents 目录，实际权限由设备决定。")
+            Text("拖入 IPA 可安装应用，右键可卸载。文件访问权限由设备决定。")
                 .font(.callout).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 18).padding(.vertical, 10)
         }
+        .overlay {
+            if targeted && canManage {
+                RoundedRectangle(cornerRadius: 12).fill(Color.accentColor.opacity(0.08))
+                    .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [7, 4]))
+                    .overlay {
+                        Label("松开以查看安装信息", systemImage: "arrow.down.app")
+                            .font(.headline).padding().background(.regularMaterial, in: .capsule)
+                    }
+                    .padding(8).allowsHitTesting(false)
+            }
+        }
+        .dropDestination(for: URL.self, isEnabled: canManage) { urls, session in
+            targeted = false
+            accept(session.itemsCount == 1 ? urls : [])
+        }
+        .onDropSessionUpdated { session in
+            targeted = session.phase == .entering || session.phase == .active
+        }
+        .fileImporter(isPresented: $choosingIPA, allowedContentTypes: [UTType(filenameExtension: "ipa") ?? .data]) { result in
+            do { accept([try result.get()]) } catch { inputError = error.localizedDescription }
+        }
+        .alert("无法打开安装包", isPresented: Binding(get: { inputError != nil }, set: { if !$0 { inputError = nil } })) {
+            Button("好", role: .cancel) {}
+        } message: { Text(inputError ?? "") }
+        .sheet(item: $request, onDismiss: { model.fileOperationActive = false }) { request in
+            AppChangeSheet(model: model, link: link, request: request)
+        }
         .searchable(text: $query, placement: .toolbar, prompt: "搜索应用或包名")
         .onDisappear { model.visibleRestrictedIDs.removeAll() }
+    }
+
+    /// 拖放和选择面板共用入口。一次只确认一个本地文件，不接受远程网址。
+    private func accept(_ urls: [URL]) {
+        guard urls.count == 1, let url = urls.first, url.isFileURL, url.pathExtension.lowercased() == "ipa" else {
+            inputError = "请一次选择一个本地 .ipa 文件。"
+            return
+        }
+        present(.install(url))
+    }
+
+    /// 确认期间沿用文件操作的互斥规则，避免自动重连后在另一台手机上执行。
+    private func present(_ action: AppRequest) {
+        guard model.canManageApps(on: link) else { return }
+        model.fileOperationActive = true
+        request = action
     }
 
     /// 键盘、双击和浏览按钮共用同一访问检查。

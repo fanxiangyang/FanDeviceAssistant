@@ -27,6 +27,11 @@ final class FileLocations {
         set { positions[Key(link, source)] = newValue }
     }
 
+    /// 重装后容器可能已经改变，清掉该设备上此应用的全部访问范围。
+    func forget(_ bundle: String, on link: DeviceLink) {
+        positions = positions.filter { $0.key.device != link.id || $0.key.bundle != bundle }
+    }
+
     /// 检测到断开立即丢弃路径。仅切换 USB 和 Wi-Fi 时仍属于同一设备。
     func keepConnected(_ links: [DeviceLink]) {
         let ids = Set(links.map(\.id))

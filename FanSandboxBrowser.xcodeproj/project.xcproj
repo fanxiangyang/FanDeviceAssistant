@@ -41,6 +41,8 @@
         "CODE_SIGN_STYLE": "Automatic",
         "COMBINE_HIDPI_IMAGES": "YES",
         "CURRENT_PROJECT_VERSION": "1",
+        "DEAD_CODE_STRIPPING[config=Release]": "YES",
+        "DEPLOYMENT_POSTPROCESSING[config=Release]": "YES",
         "ENABLE_APP_SANDBOX": "NO",
         "ENABLE_HARDENED_RUNTIME": "YES",
         "ENABLE_PREVIEWS": "YES",

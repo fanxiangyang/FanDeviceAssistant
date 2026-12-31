@@ -17,6 +17,8 @@ final class FanSandboxBrowserUITests: XCTestCase {
         if window.staticTexts["设备详情"].exists {
             window.typeKey("2", modifierFlags: .command)
             XCTAssertTrue(window.searchFields.firstMatch.waitForExistence(timeout: 5))
+            XCTAssertTrue(window.staticTexts["应用管理"].waitForExistence(timeout: 5))
+            XCTAssertTrue(window.buttons["安装 IPA…"].waitForExistence(timeout: 5))
             window.typeKey("3", modifierFlags: .command)
             XCTAssertTrue(window.buttons["导出"].waitForExistence(timeout: 5))
             XCTAssertFalse(window.buttons["删除"].exists)

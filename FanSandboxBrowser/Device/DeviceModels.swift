@@ -49,6 +49,7 @@ nonisolated struct DeviceApp: Identifiable, Hashable, Sendable {
     let id: String
     let name: String
     let version: String
+    let build: String?
     let size: Int64?
     let documentSize: Int64?
     let access: Access
@@ -58,7 +59,8 @@ nonisolated struct DeviceApp: Identifiable, Hashable, Sendable {
         guard !id.isEmpty, attributes["ApplicationType"] as? String == "User" else { return nil }
         self.id = id
         name = attributes["CFBundleDisplayName"] as? String ?? attributes["CFBundleName"] as? String ?? id
-        version = attributes["CFBundleShortVersionString"] as? String ?? attributes["CFBundleVersion"] as? String ?? "—"
+        build = attributes["CFBundleVersion"] as? String
+        version = attributes["CFBundleShortVersionString"] as? String ?? build ?? "—"
         size = (attributes["StaticDiskUsage"] as? NSNumber)?.int64Value
         documentSize = (attributes["DynamicDiskUsage"] as? NSNumber)?.int64Value
         let entitlement = (attributes["Entitlements"] as? [String: Any])?["get-task-allow"] as? Bool

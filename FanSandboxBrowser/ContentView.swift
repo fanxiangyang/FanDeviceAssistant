@@ -51,7 +51,7 @@ struct ContentView: View {
                             }
                         }
                         .keyboardShortcut("r")
-                        .disabled(refreshApps && model.loadingApps)
+                        .disabled(model.fileOperationActive || (refreshApps && model.loadingApps))
                         .help(refreshApps ? "重新读取当前设备的应用列表（⌘R）" : "刷新设备信息（⌘R）")
                     }
                 }
@@ -73,7 +73,7 @@ struct ContentView: View {
         guard model.selected != nil else { return "沙盒浏览器" }
         switch model.page {
         case .overview: return "设备概览"
-        case .applications: return "应用沙盒"
+        case .applications: return "应用管理"
         case .crashes: return "崩溃日志"
         case .sandbox(let id): return model.apps.first { $0.id == id }?.name ?? "应用沙盒"
         }
@@ -122,7 +122,7 @@ struct ContentView: View {
             }
             Section("浏览") {
                 Label("设备概览", systemImage: "iphone.gen3").tag(BrowserPage.overview)
-                Label("应用沙盒", systemImage: "square.grid.2x2")
+                Label("应用管理", systemImage: "square.grid.2x2")
                     .badge(model.apps.count).tag(BrowserPage.applications)
                 Label("崩溃日志", systemImage: "waveform.path.ecg").tag(BrowserPage.crashes)
             }
@@ -163,14 +163,14 @@ struct ContentView: View {
         case .overview:
             OverviewView(model: model, link: link, info: info)
         case .applications:
-            ApplicationsView(model: model)
+            ApplicationsView(model: model, link: link)
         case .crashes:
             FilesView(model: model, link: link, source: .crashes)
         case .sandbox(let id):
             if let app = model.availableApps.first(where: { $0.id == id }) {
                 FilesView(model: model, link: link, source: .application(app)).id(app)
             } else {
-                ApplicationsView(model: model)
+                ApplicationsView(model: model, link: link)
             }
         }
     }

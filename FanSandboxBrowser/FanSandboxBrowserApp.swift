@@ -16,7 +16,7 @@ struct FanSandboxBrowserApp: App {
             CommandMenu("浏览") {
                 Group {
                     Button("设备概览") { model.page = .overview }.keyboardShortcut("1")
-                    Button("应用沙盒") { model.page = .applications }.keyboardShortcut("2")
+                    Button("应用管理") { model.page = .applications }.keyboardShortcut("2")
                     Button("崩溃日志") { model.page = .crashes }.keyboardShortcut("3")
                 }
                 .disabled(model.info == nil || model.fileOperationActive)

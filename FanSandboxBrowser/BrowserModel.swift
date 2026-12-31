@@ -23,6 +23,19 @@ final class ApplicationCatalog {
     private var request: Task<Void, Never>?
     var loading: Bool { request != nil }
 
+    /// 设备已确认操作完成，只替换这个包并按默认名称顺序插回。同版本覆盖也可能更换图标。
+    func update(_ id: String, with app: DeviceApp?) {
+        guard var rows = items, !loading, app == nil || app?.id == id else { return }
+        rows.removeAll { $0.id == id }
+        if let app {
+            let index = rows.firstIndex { $0.name.localizedStandardCompare(app.name) == .orderedDescending }
+            rows.insert(app, at: index ?? rows.endIndex)
+        }
+        icons[id] = nil
+        items = rows
+        generation += 1
+    }
+
     /// 查询属于设备而非页面。快速切换时复用进行中的请求，失败保留上一次成功的快照。
     func load(force: Bool = false, read: @escaping @MainActor () async throws -> [DeviceApp]) async {
         if let request { return await request.value }
@@ -80,6 +93,28 @@ final class BrowserModel {
 
     var info: DeviceInfo? { selected.flatMap { details[$0.id] } }
     var availableApps: [DeviceApp] { pinnedFirst(apps.filter { $0.access != .restricted }) }
+
+    /// 锁定已完成首次加载的目标，避免安装期间换机或让旧的全量刷新覆盖本次结果。
+    func canManageApps(on link: DeviceLink) -> Bool {
+        selected == link && info != nil && page == .applications && catalog.items != nil
+            && !loadingApps && !fileOperationActive
+    }
+
+    /// 与确认时的设备绑定。已安装但回读失败时只显示 IPA 的基本信息，等待手动刷新恢复真实权限。
+    func didApply(_ change: AppChange, on link: DeviceLink, installed: DeviceApp?) {
+        let list = catalog(for: link)
+        fileLocations.forget(change.id, on: link)
+        switch change {
+        case .install(let package, _):
+            let app = installed ?? DeviceApp(id: package.id, attributes: [
+                "ApplicationType": "User", "CFBundleDisplayName": package.name,
+                "CFBundleShortVersionString": package.version, "CFBundleVersion": package.build ?? package.version
+            ])
+            list.update(change.id, with: app)
+        case .uninstall:
+            list.update(change.id, with: nil)
+        }
+    }
 
     /// 设备标识仅作内存键。同一台手机更换连接方式后继续复用已完成及进行中的查询。
     func catalog(for link: DeviceLink) -> ApplicationCatalog {

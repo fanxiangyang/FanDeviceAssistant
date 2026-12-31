@@ -14,7 +14,7 @@ struct OverviewView: View {
             VStack(alignment: .leading, spacing: 22) {
                 summary
                 HStack(spacing: 14) {
-                    shortcut("应用沙盒", symbol: "folder.fill", color: .blue,
+                    shortcut("应用管理", symbol: "square.grid.2x2.fill", color: .blue,
                              description: appSummary, page: .applications)
                     shortcut("崩溃日志", symbol: "waveform.path.ecg", color: .orange,
                              description: "查看与导出诊断文件", page: .crashes)

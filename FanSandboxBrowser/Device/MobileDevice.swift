@@ -99,12 +99,14 @@ nonisolated struct MobileDevice {
         )
     }
 
+    /// 全量读取和单包回读使用相同字段，避免安装后误判沙盒权限。
+    static let appKeys = ["ApplicationType", "CFBundleIdentifier", "CFBundleDisplayName", "CFBundleName",
+                          "CFBundleShortVersionString", "CFBundleVersion", "Entitlements", "SignerIdentity",
+                          "UIFileSharingEnabled", "StaticDiskUsage", "DynamicDiskUsage"]
+
     /// 一次获取应用列表，图标稍后加载，避免阻塞设备概览。
     func apps() throws -> [DeviceApp] {
-        let keys = ["ApplicationType", "CFBundleIdentifier", "CFBundleDisplayName", "CFBundleName",
-                    "CFBundleShortVersionString", "CFBundleVersion", "Entitlements", "SignerIdentity",
-                    "UIFileSharingEnabled", "StaticDiskUsage", "DynamicDiskUsage"]
-        let options = ["ApplicationType": "User", "ReturnAttributes": keys] as CFDictionary
+        let options = ["ApplicationType": "User", "ReturnAttributes": Self.appKeys] as CFDictionary
         let lookup = try Self.function("AMDeviceLookupApplications", (@convention(c) (Handle, CFDictionary, UnsafeMutablePointer<Unmanaged<CFDictionary>?>) -> Int32).self)
         var result: Unmanaged<CFDictionary>?
         let status = lookup(device, options, &result)
@@ -127,13 +129,20 @@ nonisolated struct MobileDevice {
         return MobileService(connection, invalidate: invalidate)
     }
 
-    /// House Arrest 与 SpringBoard 均使用带长度前缀的属性列表请求。
-    func request(_ command: [String: String], on connection: Handle) throws -> [String: Any] {
+    /// 设备服务使用带长度前缀的属性列表，安装服务还会在第一条回复后持续推送进度。
+    func request(_ command: [String: Any], on connection: Handle) throws -> [String: Any] {
         let send = try Self.function("AMDServiceConnectionSendMessage", (@convention(c) (Handle, CFPropertyList, CFPropertyListFormat) -> Int32).self)
+        guard send(connection, command as CFDictionary, .binaryFormat_v1_0) == 0 else {
+            throw BrowserError("无法发送请求，请检查设备连接。")
+        }
+        return try receive(on: connection)
+    }
+
+    /// 每次读取一条完整回复，断连时不得重发可能已经生效的指令。
+    func receive(on connection: Handle) throws -> [String: Any] {
         let receive = try Self.function("AMDServiceConnectionReceiveMessage", (@convention(c) (Handle, UnsafeMutablePointer<Unmanaged<CFPropertyList>?>, Handle?) -> Int32).self)
         var reply: Unmanaged<CFPropertyList>?
-        guard send(connection, command as CFDictionary, .binaryFormat_v1_0) == 0,
-              receive(connection, &reply, nil) == 0, let message = reply?.takeRetainedValue() as? [String: Any] else {
+        guard receive(connection, &reply, nil) == 0, let message = reply?.takeRetainedValue() as? [String: Any] else {
             throw BrowserError("设备没有返回有效响应，请检查连接并重试。")
         }
         return message
