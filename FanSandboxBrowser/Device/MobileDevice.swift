@@ -110,8 +110,8 @@ nonisolated struct MobileDevice {
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
-    /// 服务和安全连接同生命周期。文件会话必须在服务关闭前结束。
-    func withService<T>(_ name: String, _ body: (Handle) throws -> T) throws -> T {
+    /// 设备配对会话只负责建立服务，服务连接及其安全上下文由使用方共同持有。
+    func openService(_ name: String) throws -> MobileService {
         let start = try Self.function("AMDeviceSecureStartService", (@convention(c) (Handle, CFString, CFDictionary?, Output) -> Int32).self)
         let invalidate = try Self.function("AMDServiceConnectionInvalidate", Action.self)
         var connection: Handle?
@@ -119,11 +119,7 @@ nonisolated struct MobileDevice {
         guard status == 0, let connection else {
             throw BrowserError("无法开启设备服务，请检查信任状态并解锁设备（\(status)）。")
         }
-        defer {
-            _ = invalidate(connection)
-            Unmanaged<CFTypeRef>.fromOpaque(connection).release()
-        }
-        return try body(connection)
+        return MobileService(connection, invalidate: invalidate)
     }
 
     /// House Arrest 与 SpringBoard 均使用带长度前缀的属性列表请求。
@@ -136,5 +132,21 @@ nonisolated struct MobileDevice {
             throw BrowserError("设备没有返回有效响应，请检查连接并重试。")
         }
         return message
+    }
+}
+
+/// 持有系统返回的服务引用。仅限设备 actor 使用，不把裸连接传到界面层。
+nonisolated final class MobileService {
+    let handle: MobileDevice.Handle
+    private let invalidate: MobileDevice.Action
+
+    init(_ handle: MobileDevice.Handle, invalidate: @escaping MobileDevice.Action) {
+        self.handle = handle
+        self.invalidate = invalidate
+    }
+
+    deinit {
+        _ = invalidate(handle)
+        Unmanaged<CFTypeRef>.fromOpaque(handle).release()
     }
 }

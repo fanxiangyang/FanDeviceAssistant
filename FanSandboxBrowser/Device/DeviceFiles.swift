@@ -1,49 +1,57 @@
 import Foundation
 
-/// 仅在一次受信任的设备服务调用期间有效，不能跨任务保存 AFC 句柄。
-nonisolated struct DeviceFiles {
+/// 单个文件服务的 AFC 连接。随连接持有安全上下文，所有操作由设备 actor 串行执行。
+nonisolated final class DeviceFiles {
     typealias Handle = MobileDevice.Handle
     typealias Open = @convention(c) (Handle, UnsafePointer<CChar>, MobileDevice.Output) -> Int32
     typealias TextOutput = UnsafeMutablePointer<UnsafePointer<CChar>?>
 
     private let connection: Handle
     private let source: FileSource
+    private let service: MobileService
+    private let stop: MobileDevice.Action
 
     /// 应用由 House Arrest 授权，崩溃日志由系统提供独立只读入口。
-    static func open<T>(on device: MobileDevice, source: FileSource, _ body: (DeviceFiles) throws -> T) throws -> T {
+    init(on device: MobileDevice, source: FileSource) throws {
         let name = source == .crashes ? "com.apple.crashreportcopymobile" : "com.apple.mobile.house_arrest"
-        return try device.withService(name) { service in
-            if case .application(let app) = source {
-                guard app.access != .restricted else { throw BrowserError("此应用未开放文件访问。") }
-                let command = app.access == .container ? "VendContainer" : "VendDocuments"
-                let result = try device.request(["Command": command, "Identifier": app.id], on: service)
-                guard result["Status"] as? String == "Complete", result["Error"] == nil else {
-                    throw BrowserError("设备拒绝访问“\(app.name)”。请确认应用为开发版或已启用文件共享。")
-                }
+        let service = try device.openService(name)
+        if case .application(let app) = source {
+            guard app.access != .restricted else { throw BrowserError("此应用未开放文件访问。") }
+            let command = app.access == .container ? "VendContainer" : "VendDocuments"
+            let result = try device.request(["Command": command, "Identifier": app.id], on: service.handle)
+            guard result["Status"] as? String == "Complete", result["Error"] == nil else {
+                throw BrowserError("设备拒绝访问“\(app.name)”。请确认应用为开发版或已启用文件共享。")
             }
-            let socket = try MobileDevice.function("AMDServiceConnectionGetSocket", MobileDevice.Action.self)(service)
-            let context = try MobileDevice.function("AMDServiceConnectionGetSecureIOContext", (@convention(c) (Handle) -> Handle?).self)(service)
-            let start = try MobileDevice.function("AFCConnectionOpen", (@convention(c) (Int32, UInt32, MobileDevice.Output) -> Int32).self)
-            let stop = try MobileDevice.function("AFCConnectionClose", MobileDevice.Action.self)
-            // AFC 负责关闭自己的描述符，原始 socket 和安全上下文仍归系统服务所有。
-            let fd = dup(socket)
-            guard fd >= 0 else { throw BrowserError("设备文件连接已断开。") }
-            var result: Handle?
-            guard start(fd, 30, &result) == 0, let afc = result else {
-                close(fd)
-                throw BrowserError("无法打开设备文件连接。")
-            }
-            defer { _ = stop(afc) }
-            if let context {
-                let ownership = try MobileDevice.function("AFCConnectionSetDisposeSecureContextOnInvalidate", (@convention(c) (Handle, Bool) -> Void).self)
-                try MobileDevice.function("AFCConnectionSetSecureContext", (@convention(c) (Handle, Handle) -> Void).self)(afc, context)
-                ownership(afc, false)
-            }
-            return try body(DeviceFiles(connection: afc, source: source))
+        }
+        let socket = try MobileDevice.function("AMDServiceConnectionGetSocket", MobileDevice.Action.self)(service.handle)
+        let context = try MobileDevice.function("AMDServiceConnectionGetSecureIOContext", (@convention(c) (Handle) -> Handle?).self)(service.handle)
+        let start = try MobileDevice.function("AFCConnectionOpen", (@convention(c) (Int32, UInt32, MobileDevice.Output) -> Int32).self)
+        let stop = try MobileDevice.function("AFCConnectionClose", MobileDevice.Action.self)
+        // AFC 负责关闭自己的描述符，原始 socket 和安全上下文仍归系统服务所有。
+        let fd = dup(socket)
+        guard fd >= 0 else { throw BrowserError("设备文件连接已断开。") }
+        var result: Handle?
+        guard start(fd, 30, &result) == 0, let afc = result else {
+            close(fd)
+            throw BrowserError("无法打开设备文件连接。")
+        }
+        self.connection = afc
+        self.stop = stop
+        self.source = source
+        self.service = service
+        if let context {
+            let ownership = try MobileDevice.function("AFCConnectionSetDisposeSecureContextOnInvalidate", (@convention(c) (Handle, Bool) -> Void).self)
+            try MobileDevice.function("AFCConnectionSetSecureContext", (@convention(c) (Handle, Handle) -> Void).self)(afc, context)
+            ownership(afc, false)
         }
     }
 
-    /// 在新的文件会话中重新检查各级目录，避免沿着已被替换的链接进入其他路径。
+    deinit {
+        // 先关闭 AFC，再由属性析构释放底层服务及安全上下文。
+        _ = stop(connection)
+    }
+
+    /// 每次读取都重新检查各级目录，避免沿着已被替换的链接进入其他路径。
     private func validateDirectory(_ path: String) throws {
         guard source.contains(path) else { throw BrowserError("目录超出可访问范围。") }
         var parent = ""
@@ -116,7 +124,7 @@ nonisolated struct DeviceFiles {
             default: break
             }
         }
-        return DeviceFile(path: path, kind: kind, size: kind == .file ? size : nil, modified: modified)
+        return DeviceFile(path: path, kind: kind, size: kind == .link ? nil : size, modified: modified)
     }
 
     /// 以只读模式分块传输，保持内存占用稳定。长度不符时丢弃临时文件。

@@ -121,6 +121,7 @@ nonisolated struct DeviceFile: Identifiable, Hashable, Sendable {
 
     var id: String { path }
     var name: String { String(path.split(separator: "/").last ?? "") }
+    var parent: String { (path as NSString).deletingLastPathComponent }
     var isFolder: Bool { kind == .folder }
     var sortSize: Int64 { size ?? -1 }
     var sortDate: Date { modified ?? .distantPast }
