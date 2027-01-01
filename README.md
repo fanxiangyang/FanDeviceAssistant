@@ -6,11 +6,13 @@
 
 适用于 **macOS 26 及以上版本**。Xcode 工程、Scheme 和应用包名称均为 `FanDeviceAssistant`。
 
+**下载安装：** [下载超凡设备助手 1.0（macOS 通用版）](https://github.com/fanxiangyang/FanDeviceAssistant/releases/tag/1.0)，支持 Apple 芯片和 Intel 处理器。解压 ZIP 后，将「超凡设备助手」拖入「应用程序」文件夹并打开，无需安装 Xcode。
+
 [![设备概览示意图，展示 USB 连接状态、系统版本、电量和存储空间](assets/posters/01-device-overview.png)](assets/posters/01-device-overview.png)
 
 ## 第一次导出应用文件
 
-1. 打开「超凡设备助手」。如果只有源码，请先按[构建步骤](#从源码运行)运行应用。
+1. 打开已安装的「超凡设备助手」。如需开发或修改源码，请参阅[构建步骤](#从源码运行)。
 2. 用数据线连接并解锁 iPhone 或 iPad，按提示在访达和设备上确认信任。
 3. 在侧栏选择设备，按 **⌘2** 进入「应用管理」。在「可浏览」中按应用名或包名搜索，点击「浏览」。
 4. 展开目录，选中文件后按 **空格** 预览。将文件从名称列拖到访达，或按 **⌘D** 选择导出目录。两种方式都支持多选，且不会覆盖已有文件。
